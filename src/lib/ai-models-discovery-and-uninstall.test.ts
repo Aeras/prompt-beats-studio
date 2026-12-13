@@ -21,10 +21,13 @@ describe("AI models uninstall guard & provider discovery redesign", () => {
     expect(sql).toContain("foreign_key");
   });
 
-  test("Gemini and OpenAI-chat compatibility probes allow enough output tokens for reasoning models", async () => {
+  test("all provider compatibility probes allow enough output tokens for reasoning models", async () => {
     const registry = await source("src/lib/ai-provider-registry.server.ts");
+    expect(registry).toContain("max_output_tokens: 1024");
+    expect(registry).toContain("max_tokens: 1024");
     expect(registry).toContain("maxOutputTokens: 1024");
-    expect(registry).toContain("max_tokens: 512");
+    expect(registry).not.toContain("max_tokens: 120");
+    expect(registry).not.toContain("maxOutputTokens: 120");
   });
 
   test("addDiscoveredAiModel surfaces sanitized compatibility failure reasons", async () => {

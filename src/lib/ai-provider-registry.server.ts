@@ -844,7 +844,7 @@ async function probeModel(
           model: modelId,
           instructions: system,
           input: prompt,
-          max_output_tokens: 256,
+          max_output_tokens: 1024,
           text: {
             format: { type: "json_schema", name: "promptbeats_probe", strict: true, schema },
           },
@@ -869,7 +869,7 @@ async function probeModel(
             { role: "system", content: system },
             { role: "user", content: prompt },
           ],
-          max_tokens: 512,
+          max_tokens: 1024,
           ...(provider.compatibility.jsonMode ? { response_format: { type: "json_object" } } : {}),
         }),
       });
@@ -893,7 +893,7 @@ async function probeModel(
         },
         body: JSON.stringify({
           model: modelId,
-          max_tokens: 512,
+          max_tokens: 1024,
           system,
           messages: [{ role: "user", content: prompt }],
         }),
