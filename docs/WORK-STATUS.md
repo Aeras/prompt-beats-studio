@@ -1,3 +1,17 @@
+## 2026-12-14 — AI Models Uninstall Guard & Provider Discovery UX — IN_PROGRESS
+
+- **Baseline:** `main` commit `93f407ff`. Local work isolated on branch `fix/ai-models-uninstall-and-discovery` (unpushed, awaiting user approval for push/PR and live Supabase migration apply).
+- **Scope:**
+  1. **Uninstall guard (`supabase/migrations/20261214013000_ai_model_uninstall_ignore_failed_and_stale_executions.sql`):** Updated `public.ai_model_uninstall_reasons(public.ai_models)` so already-`failed` jobs and stale/abandoned `execution_unknown` rows (>15 min) no longer permanently block uninstalling AI models, while preserving active default protection, active `pending`/`processing` jobs, `ai_usage_outbox`, `active_auxiliary`, `legacy_fallback`, `foreign_key`, tombstone guard, and all historical records. Updated `supabase/tests/ai_models_inline_admin.sql` and `supabase/tests/failed_generation_reconciliation.sql`.
+  2. **Provider discovery & on-demand Check & Add (`src/components/promptbeats/AiModelsPanel.tsx`, `src/i18n/locales/el-ai-models.ts`, `src/i18n/locales/en-ai-models.ts`):** Replaced forced bulk Compatibility Test across all discovered provider models with an interactive available-models list (toggleable, searchable, hide-installed filter, checkboxes) + on-demand `Check & Add (N)` for selected models only, with per-model progress, cancel, detailed failure reasons, and retry.
+  3. **Compatibility probe & diagnostics (`src/lib/ai-provider-registry.server.ts`, `src/lib/ai-model-admin.functions.ts`):** Increased `maxOutputTokens` to `1024` for Gemini and `max_tokens` to `512` for OpenAI-chat probes so reasoning/thinking models are not truncated; surfaced sanitized `generatorError` / `qualityCheckError` details from `addDiscoveredAiModel`.
+- **Local Verification:**
+  - `bunx tsc --noEmit`: PASS (0 errors).
+  - `bunx eslint` on all modified TS/TSX files: PASS (0 errors, 0 warnings).
+  - `bun test`: PASS (2,169 pass, 0 fail, 1 skip across 242 files).
+  - `bun run build`: PASS.
+- **Pending:** User approval to push branch / open PR (CI gates: Regression, Browser Quality, Database Replay) and apply the migration to live Supabase (`qwlksrcsovbncmretjdt`).
+
 ## 2026-11-10 — Language Intelligence v1.2 — CODE_COMPLETE_RELEASE_PENDING
 
 - **Baseline:** `main` commit `d87c5ecc4597c0a7aa3af9f29462f1557ac5c712`. Local work isolated on branch `feat/language-intelligence-v1-2`. Open PR #529.

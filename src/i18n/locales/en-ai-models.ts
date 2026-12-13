@@ -138,6 +138,17 @@ export const enAiModels = {
   "aiModels.compatibilityStopped":
     "Test stopped after {completed}/{total} models. Partial results are shown.",
   "aiModels.defaultNotEligible": "This model cannot be used as the selected default.",
+  "aiModels.showAvailableModels": "Show available models",
+  "aiModels.hideAvailableModels": "Hide available models",
+  "aiModels.searchAvailableModels": "Search models by name or ID…",
+  "aiModels.hideInstalled": "Hide already installed",
+  "aiModels.checkAndAddSelected": "Check & Add",
+  "aiModels.checkingAndAdding": "Checking & adding…",
+  "aiModels.clearSelection": "Clear selection",
+  "aiModels.noMatchingModels": "No models match the current search or filter.",
+  "aiModels.retry": "Retry",
+  "aiModels.newerVersion": "Newer version",
+  "aiModels.checkAndAddResults": "Check & Add results",
 } as const;
 
 export type AiModelsTranslationKey = keyof typeof enAiModels;

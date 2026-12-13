@@ -869,7 +869,7 @@ async function probeModel(
             { role: "system", content: system },
             { role: "user", content: prompt },
           ],
-          max_tokens: 120,
+          max_tokens: 512,
           ...(provider.compatibility.jsonMode ? { response_format: { type: "json_object" } } : {}),
         }),
       });
@@ -893,7 +893,7 @@ async function probeModel(
         },
         body: JSON.stringify({
           model: modelId,
-          max_tokens: 120,
+          max_tokens: 512,
           system,
           messages: [{ role: "user", content: prompt }],
         }),
@@ -922,7 +922,7 @@ async function probeModel(
                 (_match, type) => `"type":"${String(type).toUpperCase()}"`,
               ),
             ),
-            maxOutputTokens: 120,
+            maxOutputTokens: 1024,
           },
         }),
       });
