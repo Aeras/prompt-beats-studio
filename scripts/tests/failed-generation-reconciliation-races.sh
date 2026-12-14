@@ -22,7 +22,6 @@ SELECT ('ec200000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'ec000000-0000-4
 SELECT public.begin_ai_execution_internal(('ec300000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'ec000000-0000-4000-8000-000000000001','generate','openai','reconcile-race-'||n,NULL,('ec200000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,NULL) FROM generate_series(1,2)n;
 SELECT public.checkpoint_ai_execution_internal(id,user_id,'{"text":"invalid","stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":5,"totalTokens":15}}') FROM public.ai_provider_executions WHERE model LIKE 'reconcile-race-%';
 SELECT public.settle_ai_usage_internal(jsonb_build_object('id',id,'user_id',user_id,'provider',provider,'model',model,'operation',operation,'provider_usage_state','final','input_tokens',10,'output_tokens',5,'total_tokens',15)) FROM public.ai_provider_executions WHERE model LIKE 'reconcile-race-%';
-UPDATE public.ai_generation_jobs SET status='failed',completed_at=now() WHERE model LIKE 'reconcile-race-%';
 SQL
 uninstall() { query <<SQL
 BEGIN;
@@ -33,7 +32,8 @@ COMMIT;
 SQL
 }
 resolve() { query -c "SELECT public.resolve_failed_generation_internal(id,user_id,job_id,result,'invalid_response') FROM public.ai_provider_executions WHERE model='reconcile-race-$1';"; }
-if uninstall 1 2>/dev/null; then echo 'FAIL: unresolved work uninstalled'; exit 1; fi
+if uninstall 1 2>/dev/null; then echo 'FAIL: active processing work uninstalled'; exit 1; fi
+query -c "UPDATE public.ai_generation_jobs SET status='failed',completed_at=now() WHERE model LIKE 'reconcile-race-%';" >/dev/null
 query <<'SQL' >/dev/null &
 BEGIN;
 SELECT public.resolve_failed_generation_internal(id,user_id,job_id,result,'invalid_response') FROM public.ai_provider_executions WHERE model='reconcile-race-1';
