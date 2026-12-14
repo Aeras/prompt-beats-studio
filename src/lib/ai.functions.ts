@@ -951,7 +951,7 @@ type ModelCall = {
   prompt: string;
   maxTokens?: number;
   schema?: Record<string, unknown>;
-  reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
+  reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max" | undefined;
   abortSignal?: AbortSignal;
   onCancellationResult?: (outcome: string) => void | Promise<void>;
   onRemoteOperationCreated?: (
@@ -973,6 +973,7 @@ type ModelResult = {
   usage: NormalizedUsage | null;
   provider: string;
   model: string;
+  reasoning?: import("@/lib/ai-reasoning-controller.shared").ReasoningDiagnosticMetadata;
 };
 type ModelCaller = ((call: ModelCall) => Promise<ModelResult>) & {
   executionId?: string | undefined;
@@ -1023,7 +1024,7 @@ async function activeCaller(
         return {
           model,
           provider: provider.providerOf(model),
-          reasoningEffort: operation === "generator" ? ("medium" as const) : ("high" as const),
+          reasoningEffort: undefined,
         };
       })();
   return {
@@ -1845,29 +1846,37 @@ async function runQualityCheck(
       prompt: buildQualityPrompt(d, r),
       maxTokens: 8192,
       schema,
-      reasoningEffort: sink?.reasoningEffort ?? "high",
+      ...(sink?.reasoningEffort ? { reasoningEffort: sink.reasoningEffort } : {}),
     });
     const { text, stopReason } = res;
     const operation = sink?.operation ?? "quality_check";
     const model = res.model || sink?.model || "unknown";
     const provider = res.provider || sink?.provider || "unknown";
-    const ok = stopReason === "end_turn";
-    if (sink) {
-      sink.records.push({
-        executionId: call.executionId,
-        operation: sink.operation,
-        provider: res.provider,
-        model: res.model,
-        usage: res.usage,
-        success: ok,
-      });
-    }
+    const hasText = text.trim().length > 0;
+    const ok = stopReason === "end_turn" && hasText;
+    const recordQualityUsage = (success: boolean) => {
+      if (sink) {
+        sink.records.push({
+          executionId: call.executionId,
+          operation: sink.operation,
+          provider: res.provider,
+          model: res.model,
+          usage: res.usage,
+          success,
+        });
+      }
+    };
     if (!ok) {
+      recordQualityUsage(false);
       console.warn("[ai] quality_check non_success_stop_reason", {
         operation,
         model,
         provider,
         stopReason: safeStopReason(stopReason),
+        emptyResponse: !hasText,
+        requestedReasoning: res.reasoning?.requested ?? null,
+        effectiveReasoning: res.reasoning?.effective ?? null,
+        reasoningStatus: res.reasoning?.status ?? null,
       });
       return null;
     }
@@ -1878,6 +1887,7 @@ async function runQualityCheck(
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
     if (start === -1 || end <= start) {
+      recordQualityUsage(false);
       console.warn("[ai] quality_check missing_json", {
         operation,
         model,
@@ -1891,6 +1901,7 @@ async function runQualityCheck(
     try {
       parsedJson = JSON.parse(cleaned.slice(start, end + 1));
     } catch (err) {
+      recordQualityUsage(false);
       console.warn("[ai] quality_check json_parse_error", {
         operation,
         model,
@@ -1904,6 +1915,7 @@ async function runQualityCheck(
     parsedJson = normalizeQualityScore(parsedJson);
     const parsed = qualityOutput.safeParse(parsedJson);
     if (!parsed.success) {
+      recordQualityUsage(false);
       const responseShape = qualityResponseShape(parsedJson);
       console.warn("[ai] quality_check schema_validation_error", {
         operation,
@@ -1930,6 +1942,7 @@ async function runQualityCheck(
       });
       return null;
     }
+    recordQualityUsage(true);
     return canonicalizeQualityReport(parsed.data);
   } catch (err) {
     // Observability only: the provider error was previously discarded, which made
@@ -2126,7 +2139,7 @@ export async function runSongGeneration(
         provider === "openrouter" &&
         (model.startsWith("xiaomi/mimo-v2.6-") || model === "qwen/qwen3.8-flash")
           ? "none"
-          : (reasoningEffort ?? "medium"),
+          : reasoningEffort,
     });
   } catch (err) {
     await flushUsage(userId, generationId, [
@@ -2143,28 +2156,49 @@ export async function runSongGeneration(
   }
 
   const { text: raw, stopReason } = generated;
-  const generateOk = stopReason === "end_turn";
-  records.push({
-    executionId: call.executionId,
-    operation: "generate",
-    provider: generated.provider,
-    model: generated.model,
-    usage: generated.usage,
-    success: generateOk,
-  });
+  const hasText = raw.trim().length > 0;
+  const generateOk = stopReason === "end_turn" && hasText;
+  const reasoningBudgetExhausted =
+    stopReason === "max_tokens" &&
+    (!hasText ||
+      ((generated.usage?.reasoningTokens ?? 0) > 0 &&
+        (generated.usage?.outputTokens ?? 0) > 0 &&
+        (generated.usage?.reasoningTokens ?? 0) >=
+          Math.floor((generated.usage?.outputTokens ?? 0) * 0.8)));
 
   if (!generateOk) {
+    records.push({
+      executionId: call.executionId,
+      operation: "generate",
+      provider: generated.provider,
+      model: generated.model,
+      usage: generated.usage,
+      success: false,
+    });
     console.warn("[ai] generation_non_success_stop", {
       provider: generated.provider,
       model: generated.model,
       stopReason: safeStopReason(stopReason),
       outputTokens: generated.usage?.outputTokens ?? null,
       reasoningTokens: generated.usage?.reasoningTokens ?? null,
+      requestedReasoning: generated.reasoning?.requested ?? null,
+      effectiveReasoning: generated.reasoning?.effective ?? null,
+      reasoningStatus: generated.reasoning?.status ?? null,
+      reasoningBudgetExhausted,
+      emptyResponse: !hasText,
       responseLength: raw.length,
     });
     await flushUsage(userId, generationId, records);
     if (stopReason === "max_tokens") {
+      if (reasoningBudgetExhausted) {
+        throw new Error(
+          "The AI response was incomplete because reasoning exhausted the output token budget. Try lowering reasoning effort or try again.",
+        );
+      }
       throw new Error("The AI response was incomplete. Please try again.");
+    }
+    if (!hasText) {
+      throw new Error("The AI returned an empty response. Please try again.");
     }
     throw new Error(
       `The AI generation did not complete (${stopReason ?? "unknown"}). Please try again.`,
@@ -2179,6 +2213,14 @@ export async function runSongGeneration(
     data.creativeDirectionHistory ? privateResponse?.result : parseSections(raw),
   );
   if (!result.success) {
+    records.push({
+      executionId: call.executionId,
+      operation: "generate",
+      provider: generated.provider,
+      model: generated.model,
+      usage: generated.usage,
+      success: false,
+    });
     // Record the shape of invalid responses without logging user lyrics or prompts.
     // This distinguishes malformed JSON from missing or oversized song fields.
     const rawJson = raw
@@ -2210,6 +2252,9 @@ export async function runSongGeneration(
       responseLength: raw.length,
       outputTokens: generated.usage?.outputTokens ?? null,
       reasoningTokens: generated.usage?.reasoningTokens ?? null,
+      requestedReasoning: generated.reasoning?.requested ?? null,
+      effectiveReasoning: generated.reasoning?.effective ?? null,
+      reasoningStatus: generated.reasoning?.status ?? null,
       returnedKeys,
       issues: result.error.issues.map((issue) => ({
         path: safeIssuePath(issue.path),
@@ -2220,6 +2265,14 @@ export async function runSongGeneration(
     throw new Error("The AI returned an incomplete or invalid response. Please try again.");
   }
 
+  records.push({
+    executionId: call.executionId,
+    operation: "generate",
+    provider: generated.provider,
+    model: generated.model,
+    usage: generated.usage,
+    success: true,
+  });
   await flushUsage(userId, generationId, records);
   console.log(`[ai] generation served by model=${generated.model}`);
   return {
@@ -2264,7 +2317,7 @@ export async function runLyricsSectionEdit(
       ...(onRemoteOperationCreated ? { onRemoteOperationCreated } : {}),
       maxTokens: 4096,
       schema: schemas.lyricsSectionEdit,
-      reasoningEffort: reasoningEffort ?? "medium",
+      ...(reasoningEffort ? { reasoningEffort } : {}),
     });
   } catch (err) {
     await flushUsage(userId, generationId, [
@@ -2280,20 +2333,27 @@ export async function runLyricsSectionEdit(
     throw err;
   }
 
-  const ok = generated.stopReason === "end_turn";
-  records.push({
-    executionId: call.executionId,
-    operation: "generate",
-    provider: generated.provider,
-    model: generated.model,
-    usage: generated.usage,
-    success: ok,
-  });
+  const hasText = generated.text.trim().length > 0;
+  const ok = generated.stopReason === "end_turn" && hasText;
+  const pushSectionUsage = (success: boolean) => {
+    records.push({
+      executionId: call.executionId,
+      operation: "generate",
+      provider: generated.provider,
+      model: generated.model,
+      usage: generated.usage,
+      success,
+    });
+  };
 
   if (!ok) {
+    pushSectionUsage(false);
     await flushUsage(userId, generationId, records);
     if (generated.stopReason === "max_tokens") {
       throw new Error("The AI response was incomplete. Please try again.");
+    }
+    if (!hasText) {
+      throw new Error("The AI returned an empty response. Please try again.");
     }
     throw new Error("The section edit did not complete. Please try again.");
   }
@@ -2306,12 +2366,14 @@ export async function runLyricsSectionEdit(
       .trim();
     parsedJson = JSON.parse(cleaned);
   } catch {
+    pushSectionUsage(false);
     await flushUsage(userId, generationId, records);
     throw new Error("The AI returned an invalid section edit. Please try again.");
   }
 
   const result = lyricsSectionEditOutputSchema.safeParse(parsedJson);
   if (!result.success) {
+    pushSectionUsage(false);
     await flushUsage(userId, generationId, records);
     throw new Error("The AI returned an invalid section edit. Please try again.");
   }
@@ -2319,15 +2381,18 @@ export async function runLyricsSectionEdit(
     result.data.sectionLabel.trim().toLowerCase() !==
     data.sectionEdit.sectionLabel.trim().toLowerCase()
   ) {
+    pushSectionUsage(false);
     await flushUsage(userId, generationId, records);
     throw new Error("The AI returned a section edit for the wrong section.");
   }
   const allCandidates = [result.data.replacement, ...result.data.alternatives];
   if (allCandidates.some((candidate) => structuralHeadersInText(candidate).length > 0)) {
+    pushSectionUsage(false);
     await flushUsage(userId, generationId, records);
     throw new Error("The AI returned structural sections instead of a section-only edit.");
   }
 
+  pushSectionUsage(true);
   await flushUsage(userId, generationId, records);
   console.log(`[ai] lyrics section edit served by model=${generated.model}`);
   return { result: result.data, provider: generated.provider, model: generated.model };

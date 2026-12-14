@@ -42,6 +42,7 @@ import {
   setInstalledAnalyzerV2Enabled,
   verifyInstalledAnalyzerV2,
 } from "@/lib/music-analyzer-admin.functions";
+import { resolveReasoningControl } from "@/lib/ai-reasoning-controller.shared";
 import { cn } from "@/lib/utils";
 
 type Reasoning = AdminAiModel["generatorReasoningEffort"];
@@ -261,6 +262,27 @@ function AiModelEditor({
     ["xhigh", t("aiModels.xhigh")],
     ["max", t("aiModels.max")],
   ];
+  const formatReasoningOptionLabel = (value: Reasoning, baseLabel: string) => {
+    if (value === null) return baseLabel;
+    const res = resolveReasoningControl(model.provider, model.providerModelId, value);
+    if (res.status === "unsupported") {
+      return `${baseLabel} (${el ? "δεν υποστηρίζεται" : "unsupported"})`;
+    }
+    if (res.status === "mapped" && res.effective) {
+      return `${baseLabel} (→ ${res.effective})`;
+    }
+    return baseLabel;
+  };
+  const generatorReasoningResolution = resolveReasoningControl(
+    model.provider,
+    model.providerModelId,
+    generatorReasoning,
+  );
+  const qualityReasoningResolution = resolveReasoningControl(
+    model.provider,
+    model.providerModelId,
+    qualityReasoning,
+  );
 
   const field =
     "mt-1 w-full rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-sm text-foreground";
@@ -523,10 +545,24 @@ function AiModelEditor({
               >
                 {reasoningOptions.map(([value, label]) => (
                   <option key={value ?? "default"} value={value ?? ""}>
-                    {label}
+                    {formatReasoningOptionLabel(value, label)}
                   </option>
                 ))}
               </select>
+              {generatorReasoningResolution.status === "unsupported" ? (
+                <span className="mt-1 block text-[11px] text-amber-300">
+                  {el
+                    ? "Δεν υποστηρίζεται από αυτό το μοντέλο — δεν θα εφαρμοστεί (θα χρησιμοποιηθεί η προεπιλογή του provider)."
+                    : "Not supported by this model — will not be applied (provider default will be used)."}
+                </span>
+              ) : generatorReasoningResolution.status === "mapped" &&
+                generatorReasoningResolution.effective ? (
+                <span className="mt-1 block text-[11px] text-sky-300">
+                  {el
+                    ? `Θα εφαρμοστεί ως ${generatorReasoningResolution.effective}.`
+                    : `Will apply as ${generatorReasoningResolution.effective}.`}
+                </span>
+              ) : null}
             </label>
             <label className="text-xs text-muted-foreground">
               {t("aiModels.qualityReasoning")}
@@ -537,10 +573,24 @@ function AiModelEditor({
               >
                 {reasoningOptions.map(([value, label]) => (
                   <option key={value ?? "default"} value={value ?? ""}>
-                    {label}
+                    {formatReasoningOptionLabel(value, label)}
                   </option>
                 ))}
               </select>
+              {qualityReasoningResolution.status === "unsupported" ? (
+                <span className="mt-1 block text-[11px] text-amber-300">
+                  {el
+                    ? "Δεν υποστηρίζεται από αυτό το μοντέλο — δεν θα εφαρμοστεί (θα χρησιμοποιηθεί η προεπιλογή του provider)."
+                    : "Not supported by this model — will not be applied (provider default will be used)."}
+                </span>
+              ) : qualityReasoningResolution.status === "mapped" &&
+                qualityReasoningResolution.effective ? (
+                <span className="mt-1 block text-[11px] text-sky-300">
+                  {el
+                    ? `Θα εφαρμοστεί ως ${qualityReasoningResolution.effective}.`
+                    : `Will apply as ${qualityReasoningResolution.effective}.`}
+                </span>
+              ) : null}
             </label>
           </div>
 

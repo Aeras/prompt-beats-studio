@@ -885,7 +885,7 @@ export async function runDurableQualityCheck(
       ...(onCancellationResult ? { onCancellationResult } : {}),
       ...(onRemoteOperationCreated ? { onRemoteOperationCreated } : {}),
       schema: providerLayer.QUALITY_SCHEMA,
-      reasoningEffort: resolved.reasoningEffort ?? "high",
+      ...(resolved.reasoningEffort ? { reasoningEffort: resolved.reasoningEffort } : {}),
       ...(provider === "openai" && model === "gpt-6.1-sol" && data.qualityCheckVersion === "v2.1"
         ? { requestTimeoutMs: 12 * 60 * 1000 }
         : {}),

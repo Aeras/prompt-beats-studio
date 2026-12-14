@@ -37,9 +37,34 @@ async function admin(): Promise<AdminClient> {
 }
 
 function safeErrorMessage(err: unknown): string {
+  if (
+    err instanceof Error &&
+    err.name === "AiProviderHttpError" &&
+    "httpStatus" in err &&
+    typeof (err as { httpStatus?: unknown }).httpStatus === "number"
+  ) {
+    const httpStatus = (err as { httpStatus: number }).httpStatus;
+    if (httpStatus === 429) {
+      return "The AI provider rate limit was reached. Please try later.";
+    }
+    if (httpStatus === 401 || httpStatus === 403) {
+      return "The AI provider authentication was rejected. Please contact support.";
+    }
+    if (httpStatus === 400 || httpStatus === 422) {
+      return `The AI provider rejected the request parameters (HTTP ${httpStatus}). Please try another model or contact support.`;
+    }
+    return `The AI provider rejected this request (HTTP ${httpStatus}). Please try another model or contact support.`;
+  }
   const raw = err instanceof Error ? err.message : "The generation failed.";
   if (raw === AI_DISABLED_MESSAGE || raw === AI_UNAVAILABLE_MESSAGE) return raw;
   if (raw === "The AI response was incomplete. Please try again.") return raw;
+  if (
+    raw ===
+    "The AI response was incomplete because reasoning exhausted the output token budget. Try lowering reasoning effort or try again."
+  ) {
+    return raw;
+  }
+  if (raw === "The AI returned an empty response. Please try again.") return raw;
   if (raw === "The AI returned an incomplete or invalid response. Please try again.") return raw;
   if (raw === "The AI provider rate limit was reached. Please try later.") return raw;
   if (raw === "The AI provider rejected the request parameters. Please contact support.")

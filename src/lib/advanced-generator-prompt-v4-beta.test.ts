@@ -105,20 +105,21 @@ describe("V4 BETA prompt", () => {
 
   it("OpenRouter forwards reasoning and separates upstream errors without leaking bodies", () => {
     const adapter = readFileSync("src/lib/ai-provider.server.ts", "utf8");
+    const controller = readFileSync("src/lib/ai-reasoning-controller.shared.ts", "utf8");
     const section = adapter
       .split("async function callOpenAiCompatible(")[1]
       ?.split("async function callGroq(")[0];
     expect(section).toBeDefined();
-    expect(section).toContain('providerName === "openrouter" && call.reasoningEffort');
-    expect(section).toContain("{ effort: call.reasoningEffort }");
-    expect(section).toContain("enabled: false");
+    expect(section).toContain("resolveReasoningControl(providerName, model, call.reasoningEffort)");
+    expect(section).toContain("openAiCompatibleReasoningFields(reasoning)");
+    expect(controller).toContain("enabled: false");
     expect(section).toContain("completion_tokens_details?.reasoning_tokens");
     expect(section).toContain("res.status === 429");
     expect(section).toContain("res.status === 400 || res.status === 422");
     expect(section).not.toContain("errorBody.slice");
     const jobs = readFileSync("src/lib/generation-jobs.server.ts", "utf8");
     expect(jobs).toContain("The AI provider rate limit was reached.");
-    expect(jobs).toContain("The AI provider rejected the request parameters.");
+    expect(jobs).toContain("The AI provider rejected the request parameters");
   });
 
   it("GLM OpenRouter requests JSON output and invalid results log only safe metadata", () => {
@@ -148,9 +149,9 @@ describe("V4 BETA prompt", () => {
     expect(generation).toContain('model.startsWith("xiaomi/mimo-v2.6-")');
     expect(generation).toContain('provider === "openrouter"');
     expect(generation).toContain('? "none"');
-    const adapter = readFileSync("src/lib/ai-provider.server.ts", "utf8");
-    expect(adapter).toContain('call.reasoningEffort === "none"');
-    expect(adapter).toContain("enabled: false");
+    const controller = readFileSync("src/lib/ai-reasoning-controller.shared.ts", "utf8");
+    expect(controller).toContain('effective === "none"');
+    expect(controller).toContain("enabled: false");
     expect(generation).toContain(": 8192");
   });
 
@@ -163,9 +164,8 @@ describe("V4 BETA prompt", () => {
     expect(song).toContain('? "none"');
     expect(song).toContain(": 8192");
 
-    const adapter = readFileSync("src/lib/ai-provider.server.ts", "utf8");
-    expect(adapter).toContain('model === "qwen/qwen3.8-flash"');
-    expect(adapter).toContain("enabled: false");
+    const controller = readFileSync("src/lib/ai-reasoning-controller.shared.ts", "utf8");
+    expect(controller).toContain("enabled: false");
   });
 
   it("job runner re-verifies Super Admin Advanced before running V4 BETA", () => {
