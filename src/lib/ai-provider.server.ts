@@ -622,7 +622,7 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
 
   const reasoning = resolveReasoningControl("gemini", model, call.reasoningEffort);
   const isArgon = model === "gemini-4-argon";
-  const isGemini4Heavy =
+  const isGemini4Sse =
     isArgon ||
     model.startsWith("gemini-4-neon") ||
     model.startsWith("gemini-4-hydrogen") ||
@@ -631,7 +631,7 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
     call.requestTimeoutMs !== undefined
       ? providerRequestTimeoutMs(call)
       : isArgon ||
-          (isGemini4Heavy &&
+          (isGemini4Sse &&
             (reasoning.effective === "high" ||
               reasoning.effective === "xhigh" ||
               reasoning.status === "provider_default"))
@@ -642,40 +642,50 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
   if (call.abortSignal && model === "gemini-3.8-flash")
     return callGeminiBackground(model, call, apiKey, maxOutputTokens, reasoning);
 
-  // Gemini 4 Argon uses the direct SSE stream endpoint to avoid holding an idle
-  // non-streaming HTTP connection open across long (>120s) reasoning phases.
-  if (isArgon) {
-    const argonThinkingConfig =
+  // Gemini 4 models (Argon, Neon, Hydrogen, Carbon) can think for >120s under
+  // high/xhigh or Provider Default thinking. Use SSE streaming with
+  // includeThoughts: true so thought-summary frames keep the HTTP connection
+  // alive past Cloudflare's ~120s idle timeout (HTTP 524), while
+  // collectGeminiSse strips thought parts from the final JSON payload.
+  if (isGemini4Sse) {
+    call.abortSignal?.throwIfAborted();
+    const sseThinkingConfig =
       reasoning.wire.kind === "gemini_thinking_level"
-        ? { thinkingConfig: { thinkingLevel: reasoning.wire.restThinkingLevel } }
-        : {};
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        signal: call.abortSignal
-          ? AbortSignal.any([AbortSignal.timeout(timeoutMs), call.abortSignal])
-          : AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: call.system }] },
-          contents: [{ role: "user", parts: [{ text: call.prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            ...(call.schema ? { responseSchema: call.schema } : {}),
-            maxOutputTokens,
-            ...argonThinkingConfig,
-          },
-        }),
+        ? {
+            thinkingConfig: {
+              thinkingLevel: reasoning.wire.restThinkingLevel,
+              includeThoughts: true,
+            },
+          }
+        : { thinkingConfig: { includeThoughts: true } };
+    const sseUrl = isArgon
+      ? "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"
+      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const response = await fetch(sseUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
       },
-    );
+      signal: call.abortSignal
+        ? AbortSignal.any([AbortSignal.timeout(timeoutMs), call.abortSignal])
+        : AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: call.system }] },
+        contents: [{ role: "user", parts: [{ text: call.prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          ...(call.schema ? { responseSchema: call.schema } : {}),
+          maxOutputTokens,
+          ...sseThinkingConfig,
+        },
+      }),
+    });
     if (!response.ok) {
       const payload = (await response.json().catch(() => null)) as any;
       const providerCode = safeProviderDiagnosticCode(payload?.error?.status);
-      console.error("[ai-provider] Gemini 4 Argon request failed", {
+      console.error("[ai-provider] Gemini 4 SSE request failed", {
+        model,
         status: response.status,
         providerCode,
         requestedReasoning: reasoning.requested,
