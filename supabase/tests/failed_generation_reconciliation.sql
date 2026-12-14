@@ -41,6 +41,7 @@ SELECT pg_temp.assert(public.claim_failed_generation_validation_internal()='[]':
 SELECT pg_temp.assert((SELECT application_recovery_attempts=8 FROM public.ai_provider_executions WHERE id='eb300000-0000-4000-8000-000000000001'),'Validation does not fake recovery attempts');
 UPDATE public.ai_provider_executions SET result=NULL,state='execution_unknown' WHERE id='eb300000-0000-4000-8000-000000000001';
 SELECT pg_temp.assert(NOT 'unresolved_execution'=ANY(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='reconcile-fixture'))),'Failed job with unknown execution does not permanently block uninstall');
+UPDATE public.global_ai_usage_policy SET enabled=true;
 UPDATE public.ai_generation_jobs SET status='processing' WHERE id='eb200000-0000-4000-8000-000000000001';
 SELECT pg_temp.assert('unresolved_execution'=ANY(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='reconcile-fixture'))),'In-flight processing unknown execution still blocks');
 ROLLBACK;
