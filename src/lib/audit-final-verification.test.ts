@@ -9,7 +9,8 @@ import * as diagnostics from "./safe-diagnostics";
 import { safeErrorMetadata } from "./song-analyzer-v2.server";
 import { usageEvidence } from "./ai-usage-evidence";
 import { trackedCaller, type ExecutionDependencies } from "./ai-execution.server";
-import type { ModelCall, ModelResult } from "./ai-provider.server";
+import { AiProviderHttpError, type ModelCall, type ModelResult } from "./ai-provider.server";
+import { resolveReasoningControl, toReasoningDiagnostic } from "./ai-reasoning-controller.shared";
 import {
   assertGenerationRequestBudget,
   MAX_GENERATION_REQUEST_BYTES,
@@ -395,6 +396,9 @@ describe("audit final — private diagnostic markers", () => {
       {
         process: { env: { ANTHROPIC_API_KEY: marker } },
         providerRequestSignal: () => new AbortController().signal,
+        resolveReasoningControl,
+        toReasoningDiagnostic,
+        AiProviderHttpError,
         fetch: async () =>
           Response.json(
             { error: { type: marker, message: marker } },
@@ -490,6 +494,9 @@ describe("audit final — actual background adapter failures and restart", () =>
           openAiOutputBudget: () => 100,
           providerRequestTimeoutMs: () => 1000,
           providerRequestSignal: () => new AbortController().signal,
+          resolveReasoningControl,
+          toReasoningDiagnostic,
+          AiProviderHttpError,
           Date: { now: () => (failure === "deadline" ? ticks++ * 2000 : 0) },
           setTimeout: (callback: () => void) => {
             callback();

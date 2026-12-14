@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { INSPIRATION_PLANNER } from "./music-inspiration-planner.server";
+import { resolveReasoningControl, toReasoningDiagnostic } from "./ai-reasoning-controller.shared";
 
 test("actual compatible adapter enables JSON object output only for an explicit supported OpenRouter call", async () => {
   const source = ts.createSourceFile(
@@ -37,6 +38,9 @@ test("actual compatible adapter enables JSON object output only for an explicit 
       providerRequestSignal: () => new AbortController().signal,
       observeUsage: async () => {},
       usageEvidence: () => ({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
+      resolveReasoningControl,
+      toReasoningDiagnostic,
+      openAiCompatibleReasoningFields: () => ({}),
       console: { warn: () => {}, error: () => {} },
     },
   );

@@ -9,18 +9,18 @@ describe("xAI Generator transport", () => {
   test("uses xAI Responses API for Grok reasoning models", async () => {
     const provider = await source("./ai-provider.server.ts");
     expect(provider).toContain('"https://api.x.ai/v1/responses"');
-    expect(provider).toContain('reasoning: { effort: reasoningEffort }');
+    expect(provider).toContain("reasoning: reasoning.wire.reasoning");
     expect(provider).toContain('name: "promptbeats_response"');
     expect(provider).toContain('type: "json_schema"');
   });
 
-  test("uses xAI-safe timeout and explicit reasoning defaults", async () => {
+  test("uses xAI-safe timeout and universal reasoning resolution", async () => {
     const provider = await source("./ai-provider.server.ts");
-    expect(provider).toContain('call.reasoningEffort === "max"');
-    expect(provider).toContain('? "xhigh"');
-    expect(provider).toContain('call.reasoningEffort ?? "medium"');
-    expect(provider).toContain('15 * 60 * 1000');
-    expect(provider).toContain('30 * 60 * 1000');
+    const controller = await source("./ai-reasoning-controller.shared.ts");
+    expect(provider).toContain('resolveReasoningControl("xai", model, call.reasoningEffort)');
+    expect(controller).toContain('maxSupportedLevel: "xhigh"');
+    expect(provider).toContain("15 * 60 * 1000");
+    expect(provider).toContain("30 * 60 * 1000");
   });
 
   test("does not route xAI through the legacy shared Chat Completions adapter", async () => {

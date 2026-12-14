@@ -16,7 +16,13 @@ import {
 import { usageEvidence } from "./ai-usage-evidence";
 import { safeStopReason, safeErrorType, safeProviderCode } from "./safe-diagnostics";
 import { cancelBackgroundOperation } from "./ai-cancellation-upstream.server";
-import type { ModelCall, ModelResult, ModelCaller } from "./ai-provider.server";
+import {
+  AiProviderHttpError,
+  type ModelCall,
+  type ModelResult,
+  type ModelCaller,
+} from "./ai-provider.server";
+import { resolveReasoningControl, toReasoningDiagnostic } from "./ai-reasoning-controller.shared";
 
 const usage = {
   inputTokens: 100,
@@ -176,6 +182,9 @@ describe("AI accounting and recovery failure matrix (offline)", () => {
         safeStopReason,
         safeErrorType,
         safeProviderDiagnosticCode: safeProviderCode,
+        resolveReasoningControl,
+        toReasoningDiagnostic,
+        AiProviderHttpError,
         console: { info() {}, error() {} },
       }) as (model: string, call: ModelCall) => Promise<ModelResult>;
       const pending = adapter("fixture", {

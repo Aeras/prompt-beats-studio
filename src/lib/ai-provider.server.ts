@@ -11,8 +11,16 @@ import { safeErrorType, safeProviderCode, safeStopReason } from "@/lib/safe-diag
  * API keys are read from server-side environment variables inside the call and
  * never leave the server.
  */
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type ThinkingLevel } from "@google/genai";
 import { usageEvidence } from "./ai-usage-evidence";
+import {
+  recommendedGeminiMaxOutputTokens,
+  resolveReasoningControl,
+  toReasoningDiagnostic,
+  type ReasoningDiagnosticMetadata,
+  type ReasoningEffort,
+  type ReasoningResolution,
+} from "./ai-reasoning-controller.shared";
 
 async function observeUsage(call: ModelCall, payload: unknown) {
   const usage = usageEvidence(payload, call.usageProvider);
@@ -34,7 +42,7 @@ import {
 function safeProviderDiagnosticCode(value: unknown): string | null {
   return safeProviderCode(value);
 }
-export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+export type { ReasoningEffort, ReasoningDiagnosticMetadata };
 
 export type ModelCall = {
   /** Internal accounting context, never included in provider request bodies. */
@@ -53,7 +61,7 @@ export type ModelCall = {
   /** Server-only opt-in for supported OpenRouter JSON-object output; other callers are unchanged. */
   jsonObjectOutput?: boolean;
   /** Provider-specific reasoning budget; ignored by providers that do not expose it. */
-  reasoningEffort?: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort | undefined;
   /** Explicit bounded request timeout for long-running durable operations only. */
   requestTimeoutMs?: number;
   /** Caller-driven cancellation, separate from the transport timeout. */
@@ -85,6 +93,8 @@ export type ModelResult = {
   provider: string;
   /** The model that actually served this request. */
   model: string;
+  /** Safe requested/effective reasoning metadata when available. */
+  reasoning?: ReasoningDiagnosticMetadata;
 };
 
 export type ModelCaller = ((call: ModelCall) => Promise<ModelResult>) & {
@@ -154,6 +164,24 @@ async function callAnthropic(model: string, call: ModelCall): Promise<ModelResul
   const apiKey = process.env["ANTHROPIC_API_KEY"];
   if (!apiKey) throw new Error("The AI service is not configured. Please try again later.");
 
+  const reasoning = resolveReasoningControl("anthropic", model, call.reasoningEffort);
+  const baseMaxTokens = call.maxTokens ?? 8192;
+  let maxTokens = baseMaxTokens;
+  const reasoningBody: Record<string, unknown> = {};
+  if (reasoning.wire.kind === "anthropic_adaptive") {
+    reasoningBody["thinking"] = reasoning.wire.thinking;
+    reasoningBody["output_config"] = reasoning.wire.outputConfig;
+    maxTokens =
+      reasoning.effective === "high" || reasoning.effective === "max"
+        ? Math.max(baseMaxTokens, 32_768)
+        : Math.max(baseMaxTokens, 16_384);
+  } else if (reasoning.wire.kind === "anthropic_budget") {
+    reasoningBody["thinking"] = reasoning.wire.thinking;
+    maxTokens = Math.max(baseMaxTokens, reasoning.wire.thinking.budget_tokens + baseMaxTokens);
+  } else if (reasoning.wire.kind === "anthropic_disabled") {
+    reasoningBody["thinking"] = reasoning.wire.thinking;
+  }
+
   const startedAt = Date.now();
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -165,9 +193,10 @@ async function callAnthropic(model: string, call: ModelCall): Promise<ModelResul
     },
     body: JSON.stringify({
       model,
-      max_tokens: call.maxTokens ?? 8192,
+      max_tokens: maxTokens,
       system: call.system,
       messages: [{ role: "user", content: call.prompt }],
+      ...reasoningBody,
       // Anthropic explicitly recommends streaming for long-running Messages
       // requests because intermediaries may drop otherwise-idle connections.
       // We still accumulate the complete response before returning it to the
@@ -189,10 +218,17 @@ async function callAnthropic(model: string, call: ModelCall): Promise<ModelResul
       model,
       status: res.status,
       errorType,
+      requestedReasoning: reasoning.requested,
+      effectiveReasoning: reasoning.effective,
+      reasoningStatus: reasoning.status,
       durationMs: Date.now() - startedAt,
       hasRequestId: Boolean(res.headers.get("request-id") ?? res.headers.get("x-request-id")),
     });
-    throw new Error("The AI provider is temporarily unavailable. Please try again later.");
+    throw new AiProviderHttpError(
+      "anthropic",
+      res.status,
+      errorType === "unknown" ? null : errorType,
+    );
   }
 
   if (!res.body) {
@@ -352,11 +388,21 @@ async function callAnthropic(model: string, call: ModelCall): Promise<ModelResul
   console.info("[ai-provider] Anthropic stream completed", {
     model,
     stopReason: safeStopReason(stopReason),
+    requestedReasoning: reasoning.requested,
+    effectiveReasoning: reasoning.effective,
+    reasoningStatus: reasoning.status,
     durationMs: Date.now() - startedAt,
     hasRequestId: Boolean(res.headers.get("request-id") ?? res.headers.get("x-request-id")),
   });
 
-  return { text, stopReason, usage, provider: "anthropic", model };
+  return {
+    text,
+    stopReason,
+    usage,
+    provider: "anthropic",
+    model,
+    reasoning: toReasoningDiagnostic(reasoning),
+  };
 }
 
 export class AiProviderHttpError extends Error {
@@ -408,6 +454,7 @@ async function collectGeminiSse(
     }
     const candidate = payload?.candidates?.[0];
     for (const part of candidate?.content?.parts ?? []) {
+      if (part?.thought === true) continue;
       if (typeof part?.text === "string") text += part.text;
     }
     if (typeof candidate?.finishReason === "string") finish = candidate.finishReason;
@@ -458,9 +505,16 @@ async function callGeminiBackground(
   call: ModelCall,
   apiKey: string,
   maxOutputTokens: number,
+  reasoning: ReasoningResolution,
 ): Promise<ModelResult> {
   const url = "https://generativelanguage.googleapis.com/v1beta/interactions";
   const headers = { "x-goog-api-key": apiKey, "content-type": "application/json" };
+  const generationConfig: Record<string, unknown> = {
+    max_output_tokens: maxOutputTokens,
+    ...(reasoning.wire.kind === "gemini_thinking_level"
+      ? { thinking_level: reasoning.wire.restThinkingLevel }
+      : {}),
+  };
   // Background response IDs must arrive even when the user stops immediately.
   const create = await fetch(url, {
     method: "POST",
@@ -471,11 +525,11 @@ async function callGeminiBackground(
       input: call.prompt,
       system_instruction: call.system,
       background: true,
-      generation_config: { max_output_tokens: maxOutputTokens },
+      generation_config: generationConfig,
       ...(call.schema ? { response_format: call.schema } : {}),
     }),
   });
-  if (!create.ok) throw new Error("The Gemini background request was rejected.");
+  if (!create.ok) throw new AiProviderHttpError("gemini", create.status, null);
   let interaction = (await create.json()) as {
     id?: string;
     status?: string;
@@ -558,6 +612,7 @@ async function callGeminiBackground(
           },
     provider: "gemini",
     model,
+    reasoning: toReasoningDiagnostic(reasoning),
   };
 }
 
@@ -565,26 +620,35 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
   const apiKey = process.env["GEMINI_API_KEY"];
   if (!apiKey) throw new Error("The AI service is not configured. Please try again later.");
 
+  const reasoning = resolveReasoningControl("gemini", model, call.reasoningEffort);
   const isArgon = model === "gemini-4-argon";
-  const argonThinkingLevel =
-    call.reasoningEffort === "low"
-      ? "low"
-      : call.reasoningEffort === "high" ||
-          call.reasoningEffort === "xhigh" ||
-          call.reasoningEffort === "max"
-        ? "high"
-        : "medium";
-  const timeoutMs = isArgon ? 15 * 60 * 1000 : providerRequestTimeoutMs(call);
-  const requestedOutput = (call.maxTokens ?? 8192) * 2;
-  const maxOutputTokens = isArgon ? Math.max(requestedOutput, 32_768) : requestedOutput;
+  const isGemini4Heavy =
+    isArgon ||
+    model.startsWith("gemini-4-neon") ||
+    model.startsWith("gemini-4-hydrogen") ||
+    model.startsWith("gemini-4-carbon");
+  const timeoutMs =
+    call.requestTimeoutMs !== undefined
+      ? providerRequestTimeoutMs(call)
+      : isArgon ||
+          (isGemini4Heavy &&
+            (reasoning.effective === "high" ||
+              reasoning.effective === "xhigh" ||
+              reasoning.status === "provider_default"))
+        ? 15 * 60 * 1000
+        : providerRequestTimeoutMs(call);
+  const maxOutputTokens = recommendedGeminiMaxOutputTokens(model, call.maxTokens, reasoning);
 
   if (call.abortSignal && model === "gemini-3.8-flash")
-    return callGeminiBackground(model, call, apiKey, maxOutputTokens);
+    return callGeminiBackground(model, call, apiKey, maxOutputTokens, reasoning);
 
-  // Gemini 4 Argon requires a newer SDK than the version currently pinned by
-  // PromptBeats. Use the stable REST generateContent contract directly so the
-  // model can be enabled without upgrading the whole Gemini dependency surface.
+  // Gemini 4 Argon uses the direct SSE stream endpoint to avoid holding an idle
+  // non-streaming HTTP connection open across long (>120s) reasoning phases.
   if (isArgon) {
+    const argonThinkingConfig =
+      reasoning.wire.kind === "gemini_thinking_level"
+        ? { thinkingConfig: { thinkingLevel: reasoning.wire.restThinkingLevel } }
+        : {};
     const response = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse",
       {
@@ -603,7 +667,7 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
             responseMimeType: "application/json",
             ...(call.schema ? { responseSchema: call.schema } : {}),
             maxOutputTokens,
-            thinkingConfig: { thinkingLevel: argonThinkingLevel },
+            ...argonThinkingConfig,
           },
         }),
       },
@@ -614,6 +678,9 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
       console.error("[ai-provider] Gemini 4 Argon request failed", {
         status: response.status,
         providerCode,
+        requestedReasoning: reasoning.requested,
+        effectiveReasoning: reasoning.effective,
+        reasoningStatus: reasoning.status,
       });
       throw new AiProviderHttpError("gemini", response.status, providerCode);
     }
@@ -644,31 +711,75 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
             cachedInputTokens: um?.cachedContentTokenCount ?? null,
             reasoningTokens: um?.thoughtsTokenCount ?? null,
           };
-    return { text, stopReason, usage, provider: "gemini", model };
+    return {
+      text,
+      stopReason,
+      usage,
+      provider: "gemini",
+      model,
+      reasoning: toReasoningDiagnostic(reasoning),
+    };
   }
 
-  const ai = new GoogleGenAI({ apiKey });
-  const response = await generateAiContent(ai, {
-    model,
-    contents: call.prompt,
-    config: {
-      systemInstruction: call.system,
-      abortSignal: providerRequestSignal(call),
-      httpOptions: { timeout: providerRequestTimeoutMs(call) },
-      // Gemini structured JSON output; Zod still validates the parsed result.
-      responseMimeType: "application/json",
-      ...(call.schema ? { responseSchema: call.schema as never } : {}),
-      maxOutputTokens,
-    },
-  });
+  const thinkingConfig =
+    reasoning.wire.kind === "gemini_thinking_level"
+      ? { thinkingLevel: reasoning.wire.thinkingLevel as ThinkingLevel }
+      : reasoning.wire.kind === "gemini_thinking_budget"
+        ? { thinkingBudget: reasoning.wire.thinkingBudget }
+        : undefined;
 
+  const ai = new GoogleGenAI({ apiKey });
+  let response: Awaited<ReturnType<typeof generateAiContent>>;
+  try {
+    response = await generateAiContent(ai, {
+      model,
+      contents: call.prompt,
+      config: {
+        systemInstruction: call.system,
+        abortSignal: providerRequestSignal(call),
+        httpOptions: { timeout: providerRequestTimeoutMs(call) },
+        // Gemini structured JSON output; Zod still validates the parsed result.
+        responseMimeType: "application/json",
+        ...(call.schema ? { responseSchema: call.schema as never } : {}),
+        maxOutputTokens,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+      },
+    });
+  } catch (error) {
+    const status =
+      error && typeof error === "object" && "status" in error && typeof error.status === "number"
+        ? error.status
+        : null;
+    if (status !== null && status >= 400 && status < 600) {
+      const providerCode = safeProviderDiagnosticCode(
+        "code" in (error as Record<string, unknown>)
+          ? (error as Record<string, unknown>)["code"]
+          : null,
+      );
+      console.error("[ai-provider] Gemini request failed", {
+        model,
+        status,
+        providerCode,
+        requestedReasoning: reasoning.requested,
+        effectiveReasoning: reasoning.effective,
+        reasoningStatus: reasoning.status,
+      });
+      throw new AiProviderHttpError("gemini", status, providerCode);
+    }
+    throw error;
+  }
+
+  await observeUsage(call, response);
   const candidate = response.candidates?.[0];
   const finish = candidate?.finishReason ?? null;
   const stopReason =
     finish === "STOP" ? "end_turn" : finish === "MAX_TOKENS" ? "max_tokens" : (finish ?? null);
   const text =
     response.text ??
-    candidate?.content?.parts?.map((p) => ("text" in p ? (p.text ?? "") : "")).join("") ??
+    candidate?.content?.parts
+      ?.filter((p) => !("thought" in p && p.thought === true))
+      .map((p) => ("text" in p ? (p.text ?? "") : ""))
+      .join("") ??
     "";
   const um = response.usageMetadata;
   const inputTokens = um?.promptTokenCount ?? null;
@@ -689,13 +800,21 @@ async function callGemini(model: string, call: ModelCall): Promise<ModelResult> 
           cachedInputTokens: um?.cachedContentTokenCount ?? null,
           reasoningTokens: um?.thoughtsTokenCount ?? null,
         };
-  return { text, stopReason, usage, provider: "gemini", model };
+  return {
+    text,
+    stopReason,
+    usage,
+    provider: "gemini",
+    model,
+    reasoning: toReasoningDiagnostic(reasoning),
+  };
 }
 
 async function callMistral(model: string, call: ModelCall): Promise<ModelResult> {
   const apiKey = process.env["MISTRAL_API_KEY"];
   if (!apiKey) throw new Error("The AI service is not configured. Please try again later.");
 
+  const reasoning = resolveReasoningControl("mistral", model, call.reasoningEffort);
   const body = JSON.stringify({
     model,
     messages: [
@@ -733,13 +852,18 @@ async function callMistral(model: string, call: ModelCall): Promise<ModelResult>
         .json()
         .catch(() => null),
     );
-    console.error(`[ai-provider] Mistral request failed (${res.status})`);
+    console.error(`[ai-provider] Mistral request failed (${res.status})`, {
+      model,
+      requestedReasoning: reasoning.requested,
+      effectiveReasoning: reasoning.effective,
+      reasoningStatus: reasoning.status,
+    });
     if (res.status === 429) {
       throw new Error(
         "This AI model has reached its request limit on the connected Mistral account. Please try another model or try again later.",
       );
     }
-    throw new Error("The AI provider is temporarily unavailable. Please try again later.");
+    throw new AiProviderHttpError("mistral", res.status, null);
   }
 
   const payload = (await res.json()) as {
@@ -781,13 +905,37 @@ async function callMistral(model: string, call: ModelCall): Promise<ModelResult>
     inputTokens == null && outputTokens == null && totalTokens == null
       ? null
       : { inputTokens, outputTokens, totalTokens };
-  return { text, stopReason, usage, provider: "mistral", model };
+  return {
+    text,
+    stopReason,
+    usage,
+    provider: "mistral",
+    model,
+    reasoning: toReasoningDiagnostic(reasoning),
+  };
 }
 /**
  * OpenAI-compatible Chat Completions transport used by providers that still
  * expose that interface. xAI has a dedicated Responses API path below because
  * current Grok reasoning models need explicit effort and longer timeouts.
  */
+function openAiCompatibleReasoningFields(reasoning: ReasoningResolution): Record<string, unknown> {
+  switch (reasoning.wire.kind) {
+    case "openrouter_reasoning":
+      return { reasoning: reasoning.wire.reasoning };
+    case "chat_reasoning_effort":
+      return { reasoning_effort: reasoning.wire.reasoning_effort };
+    case "deepseek_thinking":
+      return { thinking: reasoning.wire.thinking };
+    case "chat_template_thinking":
+      return { chat_template_kwargs: reasoning.wire.chat_template_kwargs };
+    case "cerebras_disable_reasoning":
+      return { disable_reasoning: true };
+    default:
+      return {};
+  }
+}
+
 async function callOpenAiCompatible(
   providerName: string,
   endpoint: string,
@@ -796,6 +944,7 @@ async function callOpenAiCompatible(
   call: ModelCall,
   useJsonMode: boolean,
 ): Promise<ModelResult> {
+  const reasoning = resolveReasoningControl(providerName, model, call.reasoningEffort);
   const res = await fetch(endpoint, {
     method: "POST",
     signal: providerRequestSignal(call),
@@ -812,15 +961,7 @@ async function callOpenAiCompatible(
       ...(providerName === "openrouter" && call.omitOpenRouterMaxTokens
         ? {}
         : { max_tokens: call.maxTokens ?? 8192 }),
-      ...(providerName === "openrouter" && call.reasoningEffort
-        ? {
-            reasoning:
-              (model.startsWith("xiaomi/mimo-v2.6-") || model === "qwen/qwen3.8-flash") &&
-              call.reasoningEffort === "none"
-                ? { enabled: false }
-                : { effort: call.reasoningEffort },
-          }
-        : {}),
+      ...openAiCompatibleReasoningFields(reasoning),
       // The planner opts into JSON output explicitly. Preserve the existing GLM
       // schema behavior; no retry or additional request is performed.
       ...(useJsonMode ||
@@ -837,6 +978,9 @@ async function callOpenAiCompatible(
       provider: providerName,
       model,
       status: res.status,
+      requestedReasoning: reasoning.requested,
+      effectiveReasoning: reasoning.effective,
+      reasoningStatus: reasoning.status,
       category:
         res.status === 429
           ? "rate_limit"
@@ -854,7 +998,7 @@ async function callOpenAiCompatible(
       throw new Error("The AI provider rejected the request parameters. Please contact support.");
     if (res.status === 401 || res.status === 403)
       throw new Error("The AI provider authentication was rejected. Please contact support.");
-    throw new Error("The AI provider is temporarily unavailable. Please try again later.");
+    throw new AiProviderHttpError(providerName, res.status, null);
   }
 
   const payload = (await res.json()) as {
@@ -901,7 +1045,14 @@ async function callOpenAiCompatible(
     });
   }
   const usage = usageEvidence(payload, providerName);
-  return { text, stopReason, usage, provider: providerName, model };
+  return {
+    text,
+    stopReason,
+    usage,
+    provider: providerName,
+    model,
+    reasoning: toReasoningDiagnostic(reasoning),
+  };
 }
 
 async function callGroq(model: string, call: ModelCall): Promise<ModelResult> {
@@ -931,6 +1082,7 @@ async function callOpenRouterCancellable(
   let stopReason: string | null = null;
   let usage: ModelResult["usage"] = null;
   let completed = false;
+  const reasoning = resolveReasoningControl("openrouter", model, call.reasoningEffort);
   const signal = providerRequestSignal(call);
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -948,7 +1100,7 @@ async function callOpenRouterCancellable(
         ],
         max_tokens: call.maxTokens ?? 8192,
         response_format: call.schema ? { type: "json_object" } : undefined,
-        ...(call.reasoningEffort ? { reasoning: { effort: call.reasoningEffort } } : {}),
+        ...openAiCompatibleReasoningFields(reasoning),
         provider: { only: ["OpenAI"], allow_fallbacks: false },
         stream: true,
         stream_options: { include_usage: true },
@@ -1045,6 +1197,7 @@ async function callOpenRouterCancellable(
     usage,
     provider: "openrouter",
     model,
+    reasoning: toReasoningDiagnostic(reasoning),
   };
 }
 
@@ -1067,18 +1220,16 @@ async function callXai(model: string, call: ModelCall): Promise<ModelResult> {
   const apiKey = process.env["XAI_API_KEY"];
   if (!apiKey) throw new Error("The AI service is not configured. Please try again later.");
 
-  // Grok 4.6/4.7 are reasoning models and xAI currently recommends the Responses API
+  // Grok 4.6/4.7 are reasoning models and xAI recommends the Responses API
   // with at least a 900s client timeout for non-streaming reasoning requests.
-  // PromptBeats also sets reasoning effort explicitly so xAI's higher provider default
-  // cannot silently turn ordinary Generator calls into unexpectedly long requests.
   const jsonSchema = call.schema ? toOpenAiJsonSchema(call.schema) : null;
-  const reasoningEffort =
-    call.reasoningEffort === "none"
-      ? "low"
-      : call.reasoningEffort === "max"
-        ? "xhigh"
-        : (call.reasoningEffort ?? "medium");
-  const timeoutMs = reasoningEffort === "xhigh" ? 30 * 60 * 1000 : 15 * 60 * 1000;
+  const reasoning = resolveReasoningControl("xai", model, call.reasoningEffort);
+  const timeoutMs =
+    call.requestTimeoutMs !== undefined
+      ? providerRequestTimeoutMs(call)
+      : reasoning.effective === "xhigh"
+        ? 30 * 60 * 1000
+        : 15 * 60 * 1000;
 
   let res: Response;
   try {
@@ -1097,8 +1248,10 @@ async function callXai(model: string, call: ModelCall): Promise<ModelResult> {
           { role: "system", content: call.system },
           { role: "user", content: call.prompt },
         ],
-        max_output_tokens: openAiOutputBudget(call),
-        reasoning: { effort: reasoningEffort },
+        max_output_tokens: openAiOutputBudget(call, reasoning),
+        ...(reasoning.wire.kind === "xai_responses_reasoning"
+          ? { reasoning: reasoning.wire.reasoning }
+          : {}),
         ...(jsonSchema
           ? {
               text: {
@@ -1122,15 +1275,22 @@ async function callXai(model: string, call: ModelCall): Promise<ModelResult> {
   }
 
   if (!res.ok) {
-    await observeUsage(
-      call,
-      await res
-        .clone()
-        .json()
-        .catch(() => null),
+    const errorPayload = (await res
+      .clone()
+      .json()
+      .catch(() => null)) as { error?: { code?: unknown; type?: unknown } } | null;
+    await observeUsage(call, errorPayload);
+    const providerCode = safeProviderDiagnosticCode(
+      errorPayload?.error?.code ?? errorPayload?.error?.type,
     );
-    console.error(`[ai-provider] xAI Responses request failed (${res.status})`);
-    throw new Error("The AI provider is temporarily unavailable. Please try again later.");
+    console.error(`[ai-provider] xAI Responses request failed (${res.status})`, {
+      model,
+      providerCode,
+      requestedReasoning: reasoning.requested,
+      effectiveReasoning: reasoning.effective,
+      reasoningStatus: reasoning.status,
+    });
+    throw new AiProviderHttpError("xai", res.status, providerCode);
   }
 
   const payload = (await res.json()) as {
@@ -1184,7 +1344,15 @@ async function callXai(model: string, call: ModelCall): Promise<ModelResult> {
           reasoningTokens: payload.usage?.output_tokens_details?.reasoning_tokens ?? null,
         };
 
-  return { text, stopReason, usage, provider: "xai", model };
+  await observeUsage(call, payload);
+  return {
+    text,
+    stopReason,
+    usage,
+    provider: "xai",
+    model,
+    reasoning: toReasoningDiagnostic(reasoning),
+  };
 }
 
 export function toOpenAiJsonSchema(value: unknown): unknown {
@@ -1210,19 +1378,21 @@ export function toOpenAiJsonSchema(value: unknown): unknown {
   return out;
 }
 
-function openAiOutputBudget(call: ModelCall): number {
+function openAiOutputBudget(call: ModelCall, reasoning?: ReasoningResolution): number {
   const baseline = call.maxTokens ?? 8192;
+  const effort = reasoning ? reasoning.effective : call.reasoningEffort;
   // Responses API counts hidden reasoning and visible JSON together against
   // max_output_tokens. Give reasoning calls headroom without changing the
   // canonical PromptBeats visible-output budget or charging unused tokens.
-  if (
-    call.reasoningEffort === "high" ||
-    call.reasoningEffort === "xhigh" ||
-    call.reasoningEffort === "max"
-  ) {
+  if (effort === "high" || effort === "xhigh" || effort === "max") {
     return Math.max(baseline * 4, 32768);
   }
-  if (call.reasoningEffort === "medium") return Math.max(baseline * 2, 16384);
+  if (
+    effort === "medium" ||
+    (reasoning?.status === "provider_default" && reasoning.capabilities.supported)
+  ) {
+    return Math.max(baseline * 2, 16384);
+  }
   return baseline;
 }
 
@@ -1231,12 +1401,15 @@ async function callOpenAI(model: string, call: ModelCall): Promise<ModelResult> 
   if (!apiKey) throw new Error("The AI service is not configured. Please try again later.");
 
   const jsonSchema = call.schema ? toOpenAiJsonSchema(call.schema) : null;
+  const reasoning = resolveReasoningControl("openai", model, call.reasoningEffort);
   const body = {
     model,
     instructions: call.system,
     input: call.prompt,
-    max_output_tokens: openAiOutputBudget(call),
-    reasoning: { effort: call.reasoningEffort ?? "medium" },
+    max_output_tokens: openAiOutputBudget(call, reasoning),
+    ...(reasoning.wire.kind === "openai_responses_reasoning"
+      ? { reasoning: reasoning.wire.reasoning }
+      : {}),
     ...(jsonSchema
       ? {
           text: {
@@ -1270,15 +1443,23 @@ async function callOpenAI(model: string, call: ModelCall): Promise<ModelResult> 
   });
 
   if (!res.ok) {
-    await observeUsage(
-      call,
-      await res
-        .clone()
-        .json()
-        .catch(() => null),
+    const errorPayload = (await res
+      .clone()
+      .json()
+      .catch(() => null)) as { error?: { code?: unknown; type?: unknown } } | null;
+    await observeUsage(call, errorPayload);
+    const providerCode = safeProviderDiagnosticCode(
+      errorPayload?.error?.code ?? errorPayload?.error?.type,
     );
-    console.error(`[ai-provider] OpenAI request failed (${res.status})`);
-    throw new Error("The AI provider is temporarily unavailable. Please try again later.");
+    console.error("[ai-provider] OpenAI rejected request", {
+      status: res.status,
+      model,
+      providerCode,
+      requestedReasoning: reasoning.requested,
+      effectiveReasoning: reasoning.effective,
+      reasoningStatus: reasoning.status,
+    });
+    throw new AiProviderHttpError("openai", res.status, providerCode);
   }
 
   let payload = (await res.json()) as {
@@ -1382,6 +1563,9 @@ async function callOpenAI(model: string, call: ModelCall): Promise<ModelResult> 
           reasoningTokens: payload.usage?.output_tokens_details?.reasoning_tokens ?? null,
         };
 
+  if (!cancellableBackground) {
+    await observeUsage(call, payload);
+  }
   return {
     text,
     stopReason,
@@ -1390,6 +1574,7 @@ async function callOpenAI(model: string, call: ModelCall): Promise<ModelResult> 
     // Keep the catalog/request model id stable for access control, analytics and
     // pricing even if OpenAI reports an internal snapshot identifier.
     model,
+    reasoning: toReasoningDiagnostic(reasoning),
   };
 }
 

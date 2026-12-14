@@ -180,7 +180,7 @@ export function trackedCaller(
             model: result.model,
             usage: receipt.usage,
             usageState: result.usage ? "final" : receipt.usage ? "partial" : "unknown",
-            success: result.stopReason === "end_turn",
+            success: result.stopReason === "end_turn" && result.text.trim().length > 0,
           });
           return receipt;
         } catch (error) {

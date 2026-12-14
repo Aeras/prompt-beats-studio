@@ -15,11 +15,14 @@ describe("Gemini 4 Argon direct integration", () => {
 
   test("uses the direct Google REST endpoint with Argon thinking levels", async () => {
     const provider = await source("./ai-provider.server.ts");
+    const controller = await source("./ai-reasoning-controller.shared.ts");
     expect(provider).toContain(
       '"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"',
     );
-    expect(provider).toContain("thinkingConfig: { thinkingLevel: argonThinkingLevel }");
-    expect(provider).toContain("Math.max(requestedOutput, 32_768)");
+    expect(provider).toContain(
+      "thinkingConfig: { thinkingLevel: reasoning.wire.restThinkingLevel }",
+    );
+    expect(controller).toContain("Math.max(doubled, 32_768)");
     expect(provider).toContain("15 * 60 * 1000");
   });
 
