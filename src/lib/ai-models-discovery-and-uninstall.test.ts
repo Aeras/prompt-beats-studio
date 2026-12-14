@@ -28,6 +28,21 @@ describe("AI models uninstall guard & provider discovery redesign", () => {
     expect(registry).toContain("maxOutputTokens: 1024");
     expect(registry).not.toContain("max_tokens: 120");
     expect(registry).not.toContain("maxOutputTokens: 120");
+    expect(registry).toContain('key === "additionalProperties" ? undefined : value');
+  });
+
+  test("music inspiration delete guard migration unblocks stale failed/cancelled jobs", async () => {
+    const sql = await source(
+      "supabase/migrations/20261214040000_music_inspiration_delete_guard_ignore_stale_finished_jobs.sql",
+    );
+    expect(sql).toContain(
+      "CREATE OR REPLACE FUNCTION public.guard_music_inspiration_model_delete()",
+    );
+    expect(sql).toContain(
+      "CREATE OR REPLACE FUNCTION public.guard_music_inspiration_planner_delete()",
+    );
+    expect(sql).toContain("j.status IN ('queued','running')");
+    expect(sql).toContain("j.created_at > now() - interval '15 minutes'");
   });
 
   test("addDiscoveredAiModel surfaces sanitized compatibility failure reasons", async () => {

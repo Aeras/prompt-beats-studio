@@ -1,6 +1,18 @@
-## 2026-12-14 — AI Models Uninstall Guard & Provider Discovery UX — IN_PROGRESS
+## 2026-12-14 — AI Models Gemini Probe Schema & Music Inspiration Delete Guards (PR #531) — IN_PROGRESS
 
-- **Baseline:** `main` commit `93f407ff`. Local work isolated on branch `fix/ai-models-uninstall-and-discovery` (unpushed, awaiting user approval for push/PR and live Supabase migration apply).
+- **Baseline:** `main` commit `b3aefe02` (PR #530 merged). Local work on branch `fix/gemini-probe-schema-and-music-inspiration-delete-guard` (PR #531).
+- **Scope:**
+  1. **Gemini compatibility probe (`src/lib/ai-provider-registry.server.ts`):** Strip `additionalProperties` when building `generationConfig.responseSchema` for Gemini `v1beta` `generateContent` to fix `HTTP 400 Unknown name "additionalProperties" at 'generation_config.response_schema'`.
+  2. **Music Inspiration delete guards (`supabase/migrations/20261214040000_music_inspiration_delete_guard_ignore_stale_finished_jobs.sql`):** Updated `guard_music_inspiration_model_delete()` and `guard_music_inspiration_planner_delete()` so stale (>15 min) failed/cancelled/finished Music Inspiration jobs no longer permanently block uninstalling AI models, while keeping active `queued`/`running` and recent (<15 min) unsettled jobs protected.
+  3. **Tests (`src/lib/ai-models-discovery-and-uninstall.test.ts`):** Added assertions covering both fixes.
+- **Verification:**
+  - Local: `bunx tsc --noEmit` PASS, `bunx eslint` PASS, `bun test` PASS (26/26 focused).
+  - CI on `3ab75414`: Browser quality gate PASS, Database replay gate PASS.
+  - Live Supabase (`qwlksrcsovbncmretjdt`): migration `music_inspiration_delete_guard_ignore_stale_finished_jobs` applied (`success: true`).
+
+## 2026-12-14 — AI Models Uninstall Guard & Provider Discovery UX — CLOSED
+
+- **Baseline:** `main` commit `93f407ff`. Merged via PR #530 (`b3aefe02`); migration `20261214013000_ai_model_uninstall_ignore_failed_and_stale_executions.sql` applied to live Supabase (`qwlksrcsovbncmretjdt`).
 - **Scope:**
   1. **Uninstall guard (`supabase/migrations/20261214013000_ai_model_uninstall_ignore_failed_and_stale_executions.sql`):** Updated `public.ai_model_uninstall_reasons(public.ai_models)` so already-`failed` jobs and stale/abandoned `execution_unknown` rows (>15 min) no longer permanently block uninstalling AI models, while preserving active default protection, active `pending`/`processing` jobs, `ai_usage_outbox`, `active_auxiliary`, `legacy_fallback`, `foreign_key`, tombstone guard, and all historical records. Updated `supabase/tests/ai_models_inline_admin.sql` and `supabase/tests/failed_generation_reconciliation.sql`.
   2. **Provider discovery & on-demand Check & Add (`src/components/promptbeats/AiModelsPanel.tsx`, `src/i18n/locales/el-ai-models.ts`, `src/i18n/locales/en-ai-models.ts`):** Replaced forced bulk Compatibility Test across all discovered provider models with an interactive available-models list (toggleable, searchable, hide-installed filter, checkboxes) + on-demand `Check & Add (N)` for selected models only, with per-model progress, cancel, detailed failure reasons, and retry.

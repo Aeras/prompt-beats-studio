@@ -917,7 +917,9 @@ async function probeModel(
           generationConfig: {
             responseMimeType: "application/json",
             responseSchema: JSON.parse(
-              JSON.stringify(schema).replace(
+              JSON.stringify(schema, (key, value) =>
+                key === "additionalProperties" ? undefined : value,
+              ).replace(
                 /"type":"(object|string|number|boolean)"/g,
                 (_match, type) => `"type":"${String(type).toUpperCase()}"`,
               ),
