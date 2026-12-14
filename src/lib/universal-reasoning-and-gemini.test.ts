@@ -173,12 +173,12 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
       });
     });
 
-    // Gemini 4 Neon: low, medium, high, max (-> xhigh)
+    // Gemini 4 Neon: SSE streaming with low, medium, high, max (-> xhigh) + includeThoughts keepalive
     for (const [requested, expectedLevel, expectedEffective] of [
-      ["low", "LOW", "low"],
-      ["medium", "MEDIUM", "medium"],
-      ["high", "HIGH", "high"],
-      ["max", "XHIGH", "xhigh"],
+      ["low", "low", "low"],
+      ["medium", "medium", "medium"],
+      ["high", "high", "high"],
+      ["max", "xhigh", "xhigh"],
     ] as const) {
       capturedRequests = [];
       const caller = modelCaller("gemini-4-neon", "gemini");
@@ -192,22 +192,28 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
         async () => {},
       );
       expect(capturedRequests).toHaveLength(1);
+      expect(capturedRequests[0]!.url).toContain("gemini-4-neon:streamGenerateContent?alt=sse");
       const genConfig = capturedRequests[0]!.body["generationConfig"] as Record<string, any>;
-      expect(genConfig["thinkingConfig"]).toEqual({ thinkingLevel: expectedLevel });
+      expect(genConfig["thinkingConfig"]).toEqual({
+        thinkingLevel: expectedLevel,
+        includeThoughts: true,
+      });
       expect(res.reasoning?.requested).toBe(requested);
       expect(res.reasoning?.effective).toBe(expectedEffective);
       expect(res.reasoning?.applied).toBe(true);
     }
 
-    // Gemini 4 Hydrogen: medium & xhigh
+    // Gemini 4 Hydrogen: SSE streaming with xhigh + 65,536 maxOutputTokens
     capturedRequests = [];
     const hydroCaller = modelCaller("gemini-4-hydrogen", "gemini");
     const hydroRes = await withAiDispatchAdmission(
       () => hydroCaller({ system: "sys", prompt: "prompt", reasoningEffort: "xhigh" }),
       async () => {},
     );
+    expect(capturedRequests[0]!.url).toContain("gemini-4-hydrogen:streamGenerateContent?alt=sse");
     expect((capturedRequests[0]!.body["generationConfig"] as any)["thinkingConfig"]).toEqual({
-      thinkingLevel: "XHIGH",
+      thinkingLevel: "xhigh",
+      includeThoughts: true,
     });
     expect((capturedRequests[0]!.body["generationConfig"] as any)["maxOutputTokens"]).toBe(65_536);
     expect(hydroRes.reasoning?.effective).toBe("xhigh");
@@ -222,10 +228,23 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
     expect(capturedRequests[0]!.url).toContain("gemini-4-argon:streamGenerateContent?alt=sse");
     expect((capturedRequests[0]!.body["generationConfig"] as any)["thinkingConfig"]).toEqual({
       thinkingLevel: "medium",
+      includeThoughts: true,
     });
     expect(argonRes.text).toBe('{"title":"T","tags":"G","lyrics":"L","note":"N"}');
     expect(argonRes.usage?.reasoningTokens).toBe(300);
     expect(argonRes.usage?.outputTokens).toBe(380);
+
+    // Gemini 3.8 Flash (SDK): medium -> thinkingLevel: "MEDIUM"
+    capturedRequests = [];
+    const flash38Caller = modelCaller("gemini-3.8-flash", "gemini");
+    const flash38Res = await withAiDispatchAdmission(
+      () => flash38Caller({ system: "sys", prompt: "prompt", reasoningEffort: "medium" }),
+      async () => {},
+    );
+    expect((capturedRequests[0]!.body["generationConfig"] as any)["thinkingConfig"]).toEqual({
+      thinkingLevel: "MEDIUM",
+    });
+    expect(flash38Res.reasoning?.effective).toBe("medium");
 
     // Gemini 2.5 Flash: none -> thinkingBudget: 0
     capturedRequests = [];
@@ -389,6 +408,14 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
           `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 10 } })}\n\n`,
         ]);
       }
+      if (req.url.includes("streamGenerateContent")) {
+        return sseResponse([
+          `data: ${JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true}' }] }, finishReason: "STOP" }],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 },
+          })}\n\n`,
+        ]);
+      }
       if (req.url.includes("googleapis.com")) {
         return jsonResponse({
           candidates: [{ content: { parts: [{ text: '{"ok":true}' }] }, finishReason: "STOP" }],
@@ -432,9 +459,11 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
       expect(body["reasoning"]).toBeUndefined();
       expect(body["thinking"]).toBeUndefined();
       expect(body["output_config"]).toBeUndefined();
-      expect(
-        (body["generationConfig"] as Record<string, unknown> | undefined)?.["thinkingConfig"],
-      ).toBeUndefined();
+      const thinkingConfig = (body["generationConfig"] as Record<string, any> | undefined)?.[
+        "thinkingConfig"
+      ];
+      expect(thinkingConfig?.["thinkingLevel"]).toBeUndefined();
+      expect(thinkingConfig?.["thinkingBudget"]).toBeUndefined();
     }
   });
 
@@ -505,20 +534,22 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
   test("7 & 8 & 9. MAX_TOKENS exhaustion, empty response, provider HTTP error, and usage/reasoning token accounting", async () => {
     // 7. Gemini MAX_TOKENS with reasoning budget exhaustion preserves usage & marks trackedCaller success=false
     installMockFetch(() =>
-      jsonResponse({
-        candidates: [
-          {
-            content: { parts: [] },
-            finishReason: "MAX_TOKENS",
+      sseResponse([
+        `data: ${JSON.stringify({
+          candidates: [
+            {
+              content: { parts: [] },
+              finishReason: "MAX_TOKENS",
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 400,
+            candidatesTokenCount: 0,
+            thoughtsTokenCount: 32768,
+            totalTokenCount: 33168,
           },
-        ],
-        usageMetadata: {
-          promptTokenCount: 400,
-          candidatesTokenCount: 0,
-          thoughtsTokenCount: 32768,
-          totalTokenCount: 33168,
-        },
-      }),
+        })}\n\n`,
+      ]),
     );
 
     const persisted: Array<{ success: boolean; usage: ModelResult["usage"] }> = [];
@@ -561,15 +592,17 @@ describe("Universal Reasoning Controller — serialized provider requests & Gemi
     // 8. Empty response with finishReason=STOP must STILL record success=false in trackedCaller
     persisted.length = 0;
     installMockFetch(() =>
-      jsonResponse({
-        candidates: [{ content: { parts: [{ text: "   " }] }, finishReason: "STOP" }],
-        usageMetadata: {
-          promptTokenCount: 200,
-          candidatesTokenCount: 5,
-          thoughtsTokenCount: 150,
-          totalTokenCount: 355,
-        },
-      }),
+      sseResponse([
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "   " }] }, finishReason: "STOP" }],
+          usageMetadata: {
+            promptTokenCount: 200,
+            candidatesTokenCount: 5,
+            thoughtsTokenCount: 150,
+            totalTokenCount: 355,
+          },
+        })}\n\n`,
+      ]),
     );
     const emptyRes = await trackedGemini({ system: "sys", prompt: "p", reasoningEffort: "low" });
     expect(emptyRes.stopReason).toBe("end_turn");

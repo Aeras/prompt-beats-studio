@@ -19,9 +19,7 @@ describe("Gemini 4 Argon direct integration", () => {
     expect(provider).toContain(
       '"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"',
     );
-    expect(provider).toContain(
-      "thinkingConfig: { thinkingLevel: reasoning.wire.restThinkingLevel }",
-    );
+    expect(provider).toContain("thinkingLevel: reasoning.wire.restThinkingLevel");
     expect(controller).toContain("Math.max(doubled, 32_768)");
     expect(provider).toContain("15 * 60 * 1000");
   });
