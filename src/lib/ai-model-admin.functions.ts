@@ -465,7 +465,17 @@ export const addDiscoveredAiModel = createServerFn({ method: "POST" })
       compatibility.status !== "generator_only" &&
       compatibility.status !== "quality_check_only"
     ) {
-      throw new Error("This model did not pass the PromptBeats compatibility test.");
+      const reasons = [
+        compatibility.generatorError ? `Generator: ${compatibility.generatorError}` : null,
+        compatibility.qualityCheckError
+          ? `Quality Check: ${compatibility.qualityCheckError}`
+          : null,
+      ].filter(Boolean);
+      throw new Error(
+        reasons.length
+          ? `Compatibility check failed (${compatibility.status}) — ${reasons.join(" | ")}`
+          : "This model did not pass the PromptBeats compatibility test.",
+      );
     }
 
     const now = new Date().toISOString();

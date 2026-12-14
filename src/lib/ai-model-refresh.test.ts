@@ -29,15 +29,16 @@ describe("AI model verification and update workflow", () => {
   it("finds likely successors without treating them as automatic replacements", () => {
     expect(refresh).toContain("findLikelySuccessors");
     expect(refresh).toContain("providerFamily");
-    expect(panel).toContain("New versions of installed models");
-    expect(panel).toContain("Check & Add");
+    expect(panel).toContain("fastSuccessorIds");
+    expect(panel).toContain("aiModels.newerVersion");
+    expect(panel).toContain("aiModels.checkAndAddSelected");
     expect(panel).toContain("addDiscoveredAiModel");
   });
 
-  it("keeps the full compatibility scan for every new provider-catalog model", () => {
-    expect(panel).toContain("All new API models");
-    expect(panel).toContain("runAiProviderCompatibilityTests");
-    expect(panel).toContain("compatibilityProgress");
+  it("exposes every new provider-catalog model for selection and on-demand compatibility check", () => {
+    expect(panel).toContain("filteredDiscoveredModels");
+    expect(panel).toContain("selectedCandidateIds");
+    expect(panel).toContain("batchProgress");
     expect(panel).toContain("stopCompatibility");
     expect(providerRegistry).toContain("Normalize every model returned by the provider catalog.");
     expect(providerRegistry).not.toContain("looksLikeGenerativeTextModel");
@@ -74,7 +75,7 @@ describe("AI model verification and update workflow", () => {
       expect(installed).toContain(key);
     expect(installed).toContain("modelLabel(model.healthStatus)");
     expect(installed).toContain("modelLabel(model.pricingStatus)");
-    expect(panel).toContain("compatibilityLabel(result.status)");
+    expect(panel).toContain('compatibilityLabel(result.compatibilityStatus ?? "compatible")');
     expect(panel).not.toContain(">{model.status}</Pill>");
     expect(panel).not.toContain(">{model.healthStatus}</Pill>");
     expect(panel).not.toContain(">{model.accessPolicy}</Pill>");

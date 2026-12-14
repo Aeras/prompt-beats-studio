@@ -1,6 +1,6 @@
 import { GlobalAiUsageSwitch } from "./GlobalAiUsageSwitch";
 import { InstalledAiModelsTable } from "./InstalledAiModelsTable";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,
@@ -25,7 +25,6 @@ import {
   getDetectedAiProviders,
   recheckAdminAiModelHealth,
   recheckAdminAiProviderHealth,
-  runAiProviderCompatibilityTests,
   setAdminAiModelDefault,
   updateAdminAiModel,
   verifyInstalledAiModelCompatibility,
@@ -678,8 +677,21 @@ export function AiModelsPanel({ onManageUserAccess }: { onManageUserAccess?: () 
   const [selectedProvider, setSelectedProvider] = useState("");
   const [musicAnalyzerProvider, setMusicAnalyzerProvider] = useState("");
   const [addedModelIds, setAddedModelIds] = useState<Set<string>>(() => new Set());
-  const [compatibilityProgress, setCompatibilityProgress] = useState({ completed: 0, total: 0 });
-  const compatibilityCancelRef = useRef(false);
+  const [showDiscoveredModels, setShowDiscoveredModels] = useState(false);
+  const [discoverySearch, setDiscoverySearch] = useState("");
+  const [hideInstalledCandidates, setHideInstalledCandidates] = useState(true);
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(() => new Set());
+  const [batchProgress, setBatchProgress] = useState({ completed: 0, total: 0 });
+  const batchCancelRef = useRef(false);
+  const [batchResults, setBatchResults] = useState<
+    Array<{
+      id: string;
+      name: string;
+      ok: boolean;
+      compatibilityStatus?: string;
+      error?: string;
+    }>
+  >([]);
   const [bulkResult, setBulkResult] = useState<BulkResult | null>(null);
 
   useEffect(() => {
@@ -707,44 +719,90 @@ export function AiModelsPanel({ onManageUserAccess }: { onManageUserAccess?: () 
     mutationFn: (providerId: string) =>
       checkAiProviderModels({ data: { providerId: providerId as any } }),
     onSuccess: () => {
-      compatibilityCancelRef.current = true;
-      setCompatibilityProgress({ completed: 0, total: 0 });
+      batchCancelRef.current = true;
+      setBatchProgress({ completed: 0, total: 0 });
       setAddedModelIds(new Set());
+      setSelectedCandidateIds(new Set());
+      setBatchResults([]);
+      setDiscoverySearch("");
+      setShowDiscoveredModels(true);
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : t("aiModels.providerCheckError")),
   });
 
-  const compatibilityTest = useMutation({
-    mutationFn: async (input: { providerId: string; modelIds: string[] }) => {
-      const results: any[] = [];
-      let provider: any = null;
-      compatibilityCancelRef.current = false;
-      setCompatibilityProgress({ completed: 0, total: input.modelIds.length });
-      for (let index = 0; index < input.modelIds.length; index += 10) {
-        if (compatibilityCancelRef.current) break;
-        const batch = input.modelIds.slice(index, index + 10);
-        const response = await runAiProviderCompatibilityTests({
-          data: { providerId: input.providerId, modelIds: batch } as any,
-        });
-        provider = response.provider;
-        results.push(...response.results);
-        setCompatibilityProgress({
-          completed: Math.min(index + batch.length, input.modelIds.length),
-          total: input.modelIds.length,
-        });
+  const batchAddModels = useMutation({
+    mutationFn: async (input: {
+      providerId: string;
+      models: Array<{ id: string; name: string }>;
+    }) => {
+      batchCancelRef.current = false;
+      setBatchProgress({ completed: 0, total: input.models.length });
+      let addedCount = 0;
+      let failedCount = 0;
+      for (let index = 0; index < input.models.length; index += 1) {
+        if (batchCancelRef.current) break;
+        const target = input.models[index]!;
+        try {
+          const result = await addDiscoveredAiModel({
+            data: { providerId: input.providerId as any, modelId: target.id },
+          });
+          addedCount += 1;
+          setAddedModelIds((current) => new Set(current).add(result.model));
+          setSelectedCandidateIds((current) => {
+            const next = new Set(current);
+            next.delete(target.id);
+            return next;
+          });
+          setBatchResults((current) => [
+            ...current.filter((item) => item.id !== target.id),
+            {
+              id: target.id,
+              name: target.name,
+              ok: true,
+              compatibilityStatus: result.compatibility.status,
+            },
+          ]);
+        } catch (error) {
+          failedCount += 1;
+          setBatchResults((current) => [
+            ...current.filter((item) => item.id !== target.id),
+            {
+              id: target.id,
+              name: target.name,
+              ok: false,
+              error: error instanceof Error ? error.message : t("aiModels.addModelError"),
+            },
+          ]);
+        }
+        setBatchProgress({ completed: index + 1, total: input.models.length });
       }
-      return { provider, results, cancelled: compatibilityCancelRef.current };
+      if (addedCount > 0) {
+        await qc.invalidateQueries({ queryKey: ["admin-ai-models"] });
+      }
+      return { addedCount, failedCount, cancelled: batchCancelRef.current };
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : t("aiModels.compatibilityError")),
-  });
-
-  const addModel = useMutation({
-    mutationFn: (modelId: string) =>
-      addDiscoveredAiModel({ data: { providerId: selectedProvider as any, modelId } }),
-    onSuccess: (result) => {
-      setAddedModelIds((current) => new Set(current).add(result.model));
-      toast.success(t("aiModels.modelAdded"));
-      qc.invalidateQueries({ queryKey: ["admin-ai-models"] });
+    onSuccess: (summary) => {
+      if (summary.addedCount > 0 && summary.failedCount === 0) {
+        toast.success(
+          summary.addedCount === 1
+            ? t("aiModels.modelAdded")
+            : el
+              ? `Προστέθηκαν ${summary.addedCount} μοντέλα ως Testing / Μόνο Admin.`
+              : `Added ${summary.addedCount} models as Testing / Admin only.`,
+        );
+      } else if (summary.addedCount > 0 && summary.failedCount > 0) {
+        toast.warning(
+          el
+            ? `Προστέθηκαν ${summary.addedCount} μοντέλα · ${summary.failedCount} απέτυχαν στον έλεγχο.`
+            : `Added ${summary.addedCount} models · ${summary.failedCount} failed verification.`,
+        );
+      } else if (summary.failedCount > 0) {
+        toast.error(
+          el
+            ? "Κανένα επιλεγμένο μοντέλο δεν πέρασε τον έλεγχο συμβατότητας. Δες τις λεπτομέρειες παρακάτω."
+            : "None of the selected models passed compatibility verification. See details below.",
+        );
+      }
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : t("aiModels.addModelError")),
   });
@@ -889,20 +947,54 @@ export function AiModelsPanel({ onManageUserAccess }: { onManageUserAccess?: () 
   const selectedDiscovery =
     providerCheck.data?.provider.id === selectedProvider ? providerCheck.data : null;
   const installedForProvider = data.models.filter((m) => m.provider === selectedProvider);
-  const fastSuccessors = selectedDiscovery
-    ? selectedDiscovery.models.filter((candidate) => {
-        if (candidate.installed || candidate.deprecated) return false;
-        return installedForProvider.some((installed) => {
-          const a = successorFamily(selectedProvider, installed.providerModelId);
-          const b = successorFamily(selectedProvider, candidate.id);
-          return a && b && a === b && compareVersion(candidate.id, installed.providerModelId) > 0;
-        });
-      })
+  const fastSuccessorIds = new Set(
+    selectedDiscovery
+      ? selectedDiscovery.models
+          .filter((candidate) => {
+            if (candidate.installed || candidate.deprecated) return false;
+            return installedForProvider.some((installed) => {
+              const a = successorFamily(selectedProvider, installed.providerModelId);
+              const b = successorFamily(selectedProvider, candidate.id);
+              return (
+                a && b && a === b && compareVersion(candidate.id, installed.providerModelId) > 0
+              );
+            });
+          })
+          .map((candidate) => candidate.id)
+      : [],
+  );
+
+  const discoveryQuery = discoverySearch.trim().toLowerCase();
+  const filteredDiscoveredModels = selectedDiscovery
+    ? selectedDiscovery.models
+        .filter((model) => {
+          const isInstalled = model.installed || addedModelIds.has(model.id);
+          if (hideInstalledCandidates && isInstalled) return false;
+          if (!discoveryQuery) return true;
+          return (
+            model.name.toLowerCase().includes(discoveryQuery) ||
+            model.id.toLowerCase().includes(discoveryQuery)
+          );
+        })
+        .sort((a, b) => {
+          const aNewer = fastSuccessorIds.has(a.id) ? 0 : 1;
+          const bNewer = fastSuccessorIds.has(b.id) ? 0 : 1;
+          if (aNewer !== bNewer) return aNewer - bNewer;
+          return a.name.localeCompare(b.name);
+        })
     : [];
-  const normalCandidates =
-    selectedDiscovery?.models.filter(
-      (m) => !m.installed && !m.deprecated && !fastSuccessors.some((s) => s.id === m.id),
-    ) ?? [];
+
+  const selectedCandidatesToAdd = selectedDiscovery
+    ? selectedDiscovery.models
+        .filter(
+          (model) =>
+            selectedCandidateIds.has(model.id) &&
+            !model.installed &&
+            !model.deprecated &&
+            !addedModelIds.has(model.id),
+        )
+        .map((model) => ({ id: model.id, name: model.name }))
+    : [];
 
   const musicDiscovery =
     musicAnalyzerProviderCheck.data?.provider.id === musicAnalyzerProvider
@@ -1083,8 +1175,13 @@ export function AiModelsPanel({ onManageUserAccess }: { onManageUserAccess?: () 
               onChange={(e) => {
                 setSelectedProvider(e.target.value);
                 providerCheck.reset();
-                compatibilityTest.reset();
+                batchCancelRef.current = true;
+                batchAddModels.reset();
                 setAddedModelIds(new Set());
+                setSelectedCandidateIds(new Set());
+                setBatchResults([]);
+                setShowDiscoveredModels(false);
+                setDiscoverySearch("");
               }}
               className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#17131f] px-3 py-2 text-sm"
             >
@@ -1133,126 +1230,224 @@ export function AiModelsPanel({ onManageUserAccess }: { onManageUserAccess?: () 
                 ))}
               </div>
 
-              {fastSuccessors.length > 0 && (
-                <div className="rounded-2xl border border-amber-400/25 bg-amber-400/5 p-4">
-                  <div className="font-display text-sm font-semibold">
-                    {el
-                      ? "Νέες εκδόσεις εγκατεστημένων μοντέλων"
-                      : "New versions of installed models"}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {el
-                      ? "Δεν χρειάζεται να περιμένετε το πλήρες compatibility test. Το Έλεγχος & Προσθήκη ελέγχει μόνο το επιλεγμένο μοντέλο πριν το προσθέσει."
-                      : "No need to wait for the full compatibility test. Check & Add validates only the selected model before adding it."}
-                  </p>
-                  <div className="mt-3 space-y-2">
-                    {fastSuccessors.map((candidate) => (
-                      <div
-                        key={candidate.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 p-3"
-                      >
-                        <div>
-                          <div className="font-medium">{candidate.name}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {candidate.id}
-                            {candidate.contextWindow
-                              ? ` · ${candidate.contextWindow.toLocaleString()} context`
-                              : ""}
-                          </div>
-                        </div>
-                        <button
-                          disabled={
-                            addedModelIds.has(candidate.id) ||
-                            (addModel.isPending && addModel.variables === candidate.id)
-                          }
-                          onClick={() => addModel.mutate(candidate.id)}
-                          className="rounded-xl border border-amber-400/30 px-3 py-2 text-xs font-semibold text-amber-100 disabled:opacity-50"
-                        >
-                          {addedModelIds.has(candidate.id)
-                            ? t("aiModels.added")
-                            : el
-                              ? "Έλεγχος & Προσθήκη"
-                              : "Check & Add"}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/15 p-3">
+                <div className="text-xs text-muted-foreground">
+                  {el
+                    ? `Η σύνδεση με ${selectedDiscovery.provider.label} είναι ενεργή. Επίλεξε μόνο τα μοντέλα που θέλεις για έλεγχο συμβατότητας & προσθήκη.`
+                    : `Connected to ${selectedDiscovery.provider.label}. Select only the models you want to verify and add.`}
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setShowDiscoveredModels((open) => !open)}
+                  className="shrink-0 rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs font-semibold text-primary"
+                >
+                  {showDiscoveredModels
+                    ? t("aiModels.hideAvailableModels")
+                    : `${t("aiModels.showAvailableModels")} (${selectedDiscovery.models.length})`}
+                </button>
+              </div>
 
-              {normalCandidates.length > 0 && (
-                <div className="rounded-2xl border border-white/10 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="font-display text-sm font-semibold">
-                        {el ? "Όλα τα νέα μοντέλα του API" : "All new API models"}
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {normalCandidates.length}{" "}
-                        {el
-                          ? "μοντέλα για Compatibility Test"
-                          : "models to run through Compatibility Test"}
-                      </p>
+              {showDiscoveredModels && (
+                <div className="rounded-2xl border border-white/10 bg-black/15 p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <input
+                      type="search"
+                      value={discoverySearch}
+                      onChange={(e) => setDiscoverySearch(e.target.value)}
+                      placeholder={t("aiModels.searchAvailableModels")}
+                      aria-label={t("aiModels.searchAvailableModels")}
+                      className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#17131f] px-3 py-2 text-sm text-foreground"
+                    />
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-purple-500"
+                        checked={hideInstalledCandidates}
+                        onChange={(e) => setHideInstalledCandidates(e.target.checked)}
+                      />
+                      {t("aiModels.hideInstalled")}
+                    </label>
+                  </div>
+
+                  {filteredDiscoveredModels.length === 0 ? (
+                    <div className="mt-3 rounded-xl border border-white/10 p-4 text-xs text-muted-foreground">
+                      {t("aiModels.noMatchingModels")}
                     </div>
-                    <button
-                      disabled={compatibilityTest.isPending}
-                      onClick={() =>
-                        compatibilityTest.mutate({
-                          providerId: selectedProvider,
-                          modelIds: normalCandidates.map((m) => m.id),
-                        })
-                      }
-                      className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold"
-                    >
-                      {compatibilityTest.isPending
-                        ? `${t("aiModels.runningCompatibility")} ${compatibilityProgress.completed}/${compatibilityProgress.total}`
-                        : t("aiModels.runCompatibility")}
-                    </button>
-                  </div>
-                  {compatibilityTest.isPending && (
-                    <button
-                      onClick={() => {
-                        compatibilityCancelRef.current = true;
-                      }}
-                      className="mt-2 text-xs text-amber-200"
-                    >
-                      {t("aiModels.stopCompatibility")}
-                    </button>
+                  ) : (
+                    <div className="mt-3 max-h-96 divide-y divide-white/5 overflow-auto rounded-xl border border-white/10">
+                      {filteredDiscoveredModels.map((candidate) => {
+                        const isInstalled = candidate.installed || addedModelIds.has(candidate.id);
+                        const disabled =
+                          isInstalled || candidate.deprecated || batchAddModels.isPending;
+                        const checked = selectedCandidateIds.has(candidate.id);
+                        const result = batchResults.find((item) => item.id === candidate.id);
+                        return (
+                          <label
+                            key={candidate.id}
+                            className={cn(
+                              "flex cursor-pointer items-start gap-3 p-3 transition-colors hover:bg-white/[0.03]",
+                              disabled && "cursor-default opacity-75",
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 h-4 w-4 shrink-0 accent-purple-500"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={() =>
+                                setSelectedCandidateIds((current) => {
+                                  const next = new Set(current);
+                                  if (next.has(candidate.id)) next.delete(candidate.id);
+                                  else next.add(candidate.id);
+                                  return next;
+                                })
+                              }
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium break-words">{candidate.name}</span>
+                                {fastSuccessorIds.has(candidate.id) && !isInstalled && (
+                                  <Pill kind="newer">{t("aiModels.newerVersion")}</Pill>
+                                )}
+                                {isInstalled && (
+                                  <Pill kind="enabled">
+                                    {addedModelIds.has(candidate.id)
+                                      ? t("aiModels.added")
+                                      : t("aiModels.alreadyInstalled")}
+                                  </Pill>
+                                )}
+                                {candidate.deprecated && (
+                                  <Pill kind="deprecated">{t("aiModels.providerDeprecated")}</Pill>
+                                )}
+                                {result && !result.ok && (
+                                  <Pill kind="failing">{el ? "Απέτυχε" : "Failed"}</Pill>
+                                )}
+                              </div>
+                              <div className="mt-0.5 break-all text-xs text-muted-foreground">
+                                {candidate.id}
+                                {candidate.contextWindow
+                                  ? ` · ${candidate.contextWindow.toLocaleString()} context`
+                                  : ""}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
                   )}
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <span>
+                        {selectedCandidatesToAdd.length} {el ? "επιλεγμένα" : "selected"}
+                      </span>
+                      {selectedCandidatesToAdd.length > 0 && !batchAddModels.isPending && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedCandidateIds(new Set())}
+                          className="rounded-lg border border-white/10 px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          {t("aiModels.clearSelection")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {batchAddModels.isPending && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            batchCancelRef.current = true;
+                          }}
+                          className="rounded-xl border border-amber-400/30 px-3 py-2 text-xs font-semibold text-amber-200"
+                        >
+                          {t("aiModels.stopCompatibility")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={selectedCandidatesToAdd.length === 0 || batchAddModels.isPending}
+                        onClick={() =>
+                          batchAddModels.mutate({
+                            providerId: selectedProvider,
+                            models: selectedCandidatesToAdd,
+                          })
+                        }
+                        className="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                      >
+                        {batchAddModels.isPending
+                          ? `${t("aiModels.checkingAndAdding")} ${batchProgress.completed}/${batchProgress.total}`
+                          : `${t("aiModels.checkAndAddSelected")} (${selectedCandidatesToAdd.length})`}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
-              {compatibilityTest.data && (
-                <div className="max-h-80 overflow-auto rounded-2xl border border-white/10">
-                  {compatibilityTest.data.results
-                    .filter((r: any) =>
-                      ["compatible", "generator_only", "quality_check_only"].includes(r.status),
-                    )
-                    .map((result: any) => (
+              {batchResults.length > 0 && (
+                <div className="rounded-2xl border border-white/10 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-display text-sm font-semibold">
+                      {t("aiModels.checkAndAddResults")}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Pill kind="enabled">
+                        {el ? "Προστέθηκαν" : "Added"}:{" "}
+                        {batchResults.filter((item) => item.ok).length}
+                      </Pill>
+                      {batchResults.some((item) => !item.ok) && (
+                        <Pill kind="failing">
+                          {el ? "Απέτυχαν" : "Failed"}:{" "}
+                          {batchResults.filter((item) => !item.ok).length}
+                        </Pill>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 max-h-72 divide-y divide-white/5 overflow-auto rounded-xl border border-white/10">
+                    {batchResults.map((result) => (
                       <div
                         key={result.id}
-                        className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 p-3 first:border-t-0"
+                        className="flex flex-wrap items-start justify-between gap-3 p-3 text-xs"
                       >
-                        <div>
-                          <div className="font-medium">{result.name}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {result.id} · {compatibilityLabel(result.status)}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">{result.name}</span>
+                            {result.ok ? (
+                              <Pill kind="enabled">
+                                {compatibilityLabel(result.compatibilityStatus ?? "compatible")}
+                              </Pill>
+                            ) : (
+                              <Pill kind="failing">{el ? "Απέτυχε" : "Failed"}</Pill>
+                            )}
                           </div>
+                          <div className="mt-0.5 break-all text-muted-foreground">{result.id}</div>
+                          {result.ok ? (
+                            <div className="mt-1 text-emerald-200/90">
+                              {t("aiModels.modelAdded")}
+                            </div>
+                          ) : (
+                            <div className="mt-1 break-words text-amber-200">
+                              {result.error || t("aiModels.addModelError")}
+                            </div>
+                          )}
                         </div>
-                        <button
-                          disabled={
-                            addedModelIds.has(result.id) ||
-                            (addModel.isPending && addModel.variables === result.id)
-                          }
-                          onClick={() => addModel.mutate(result.id)}
-                          className="rounded-xl border border-white/10 px-3 py-2 text-xs"
-                        >
-                          {addedModelIds.has(result.id)
-                            ? t("aiModels.added")
-                            : t("aiModels.addModel")}
-                        </button>
+                        {!result.ok && (
+                          <button
+                            type="button"
+                            disabled={batchAddModels.isPending}
+                            onClick={() =>
+                              batchAddModels.mutate({
+                                providerId: selectedProvider,
+                                models: [{ id: result.id, name: result.name }],
+                              })
+                            }
+                            className="shrink-0 rounded-xl border border-white/10 px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                          >
+                            {t("aiModels.retry")}
+                          </button>
+                        )}
                       </div>
                     ))}
+                  </div>
                 </div>
               )}
             </div>

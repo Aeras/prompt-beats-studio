@@ -68,9 +68,10 @@ INSERT INTO public.ai_generation_jobs(id,user_id,idempotency_key,status,input_pa
 SELECT pg_temp.assert('active_jobs'=ANY(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='offline-admin-5'))),'Running job protection');
 SELECT public.begin_ai_execution_internal('ac300000-0000-4000-8000-000000000005','ac000000-0000-4000-8000-000000000002','generate','openai','offline-admin-5',NULL,'ac200000-0000-4000-8000-000000000005',NULL);
 SELECT pg_temp.assert('unresolved_execution'=ANY(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='offline-admin-5'))),'Unknown provider outcome protection');
-UPDATE public.ai_generation_jobs SET status='failed' WHERE id='ac200000-0000-4000-8000-000000000005';
 UPDATE public.ai_provider_executions SET state='response_observed',result='{"lyrics":"Recoverable"}',observed_usage='{"inputTokens":10,"outputTokens":5,"totalTokens":15}' WHERE id='ac300000-0000-4000-8000-000000000005';
-SELECT pg_temp.assert('unresolved_execution'=ANY(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='offline-admin-5'))),'Recovery protection');
+SELECT pg_temp.assert('unresolved_execution'=ANY(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='offline-admin-5'))),'In-flight processing recovery protection');
+UPDATE public.ai_generation_jobs SET status='failed' WHERE id='ac200000-0000-4000-8000-000000000005';
+SELECT pg_temp.assert(cardinality(public.ai_model_uninstall_reasons((SELECT m FROM public.ai_models m WHERE provider_model_id='offline-admin-5')))=0,'Failed job does not permanently block model uninstall');
 UPDATE public.ai_generation_jobs SET status='completed' WHERE id='ac200000-0000-4000-8000-000000000005';
 UPDATE public.ai_models SET generator_enabled=false,generator_compatible=false WHERE provider_model_id='offline-admin-5';
 SET LOCAL ROLE authenticated;

@@ -144,4 +144,15 @@ export const elAiModels: Record<AiModelsTranslationKey, string> = {
     "Ο έλεγχος σταμάτησε μετά από {completed}/{total} μοντέλα. Εμφανίζονται τα μερικά αποτελέσματα.",
   "aiModels.defaultNotEligible":
     "Αυτό το μοντέλο δεν μπορεί να χρησιμοποιηθεί ως επιλεγμένη προεπιλογή.",
+  "aiModels.showAvailableModels": "Εμφάνιση διαθέσιμων μοντέλων",
+  "aiModels.hideAvailableModels": "Απόκρυψη διαθέσιμων μοντέλων",
+  "aiModels.searchAvailableModels": "Αναζήτηση μοντέλου (όνομα ή ID)…",
+  "aiModels.hideInstalled": "Απόκρυψη ήδη εγκατεστημένων",
+  "aiModels.checkAndAddSelected": "Έλεγχος & Προσθήκη",
+  "aiModels.checkingAndAdding": "Έλεγχος & προσθήκη…",
+  "aiModels.clearSelection": "Καθαρισμός επιλογής",
+  "aiModels.noMatchingModels": "Δεν βρέθηκαν μοντέλα με αυτά τα φίλτρα.",
+  "aiModels.retry": "Δοκιμή ξανά",
+  "aiModels.newerVersion": "Νεότερη έκδοση",
+  "aiModels.checkAndAddResults": "Αποτελέσματα ελέγχου & προσθήκης",
 };
