@@ -41,13 +41,40 @@ test("V5 BETA 2 source is exact UTF-8, validated once per placeholder and not ac
   expect(built).toContain("udio");
   expect(built).not.toContain("{{SONG_BLUEPRINT}}");
 });
-test("malformed UTF-8, executable file types, paths, controls, missing/duplicate/unknown placeholders and bad output shapes reject", () => {
+test("V5.2 repeats inputs and plans the note before a title-last output", () => {
+  const fields = PROMPT_PLACEHOLDERS.map((key) => "{{" + key + "}}").join(" ");
+  const template = [
+    "{{LANGUAGE}} {{TARGET_PLATFORM}} {{LANGUAGE}}",
+    fields,
+    '{"note":"plan","tags":"style","lyrics":"song","title":"last"}',
+  ].join("\n");
+  expect(decodePromptImport("V5.2.md", new TextEncoder().encode(template))).toBe(template);
+  const built = buildRegistryPrompt(template, input);
+  expect(built.startsWith("Greek udio Greek\n")).toBe(true);
+  expect(built).not.toMatch(/\{\{(LANGUAGE|TARGET_PLATFORM)\}\}/);
+  expect(registry.promptOutputOrder(template)).toEqual(["note", "tags", "lyrics", "title"]);
+  expect(built).toContain(input.theme);
+  for (const invalid of [
+    template.replace("{{GENRES}}", "{{LANGUAGE}}"),
+    template + "{{UNKNOWN}}",
+    template + "{{BAD{{MOOD}}}}",
+    template + "{{ language }}",
+    template + "{{}}",
+    template.replace('"last"', '""'),
+    template.replace('"plan"', "true"),
+    template.replace('"plan"', '"plan","extra":"field"'),
+    template.replace('"plan"', '"plan","note":"again"'),
+    template.replace('"title"', '"tags"'),
+  ])
+    expect(() => validatePromptTemplate(invalid)).toThrow();
+});
+test("malformed UTF-8, executable file types, paths, controls, missing/unknown placeholders and bad output shapes reject", () => {
   for (const name of ["../a.md", "a.js", "a.sql", "a.md.exe", "folder/a.txt"])
     expect(() => decodePromptImport(name, new TextEncoder().encode(content))).toThrow();
   expect(() => decodePromptImport("a.md", new Uint8Array([0xc3, 0x28]))).toThrow();
   for (const value of [
     content + "\0",
-    content + "{{MOOD}}",
+    content.replace("{{MOOD}}", ""),
     content.replace("{{MOOD}}", "{{UNKNOWN}}"),
     content.replace('"lyrics":', '"other":'),
     "x".repeat(PROMPT_MAX_BYTES + 1),
@@ -118,7 +145,9 @@ test("actual server resolver verifies durable owner-bound receipt and exact cont
     },
   });
   const run = () => exports.resolveBoundRegistryPrompt(binding, input, "owner", "job");
-  expect(await run()).toContain(input.theme);
+  const resolved = await run();
+  expect(resolved.prompt).toContain(input.theme);
+  expect(resolved.order).toEqual(["title", "tags", "lyrics", "note"]);
   expect(calls[0]).toEqual({
     name: "generator_prompt_for_job_internal",
     args: { _user_id: "owner", _job_id: "job" },

@@ -42,35 +42,40 @@ export type PromptCatalogItem = {
 
 /** Syntactic import validation is not a claim that arbitrary prose obeys its contract. */
 export function validatePromptTemplate(content: string): string {
+  promptOutputOrder(content);
+  return content;
+}
+
+export function promptOutputOrder(content: string): string[] {
   if (
     new TextEncoder().encode(content).length > PROMPT_MAX_BYTES ||
     content.length < 100 ||
     hasUnsafeControls(content)
   )
     throw new Error("Invalid template content");
-  const matches = [...content.matchAll(/\{\{([^{}]+)\}\}/g)].map((m) => m[1]);
+  const keys = new Set<string>();
+  const rest = content.replace(/\{\{([^{}]*)\}\}/g, (_, key: string) => {
+    keys.add(key);
+    return " ";
+  });
   if (
-    matches.length !== 9 ||
-    PROMPT_PLACEHOLDERS.some((key) => matches.filter((k) => k === key).length !== 1)
+    rest.includes("{{") ||
+    keys.size !== PROMPT_PLACEHOLDERS.length ||
+    PROMPT_PLACEHOLDERS.some((key) => !keys.has(key))
   )
-    throw new Error("The nine required placeholders must occur exactly once");
-  // Require the literal four-key output example, with nonempty string values.
-  const examples = [...content.matchAll(/\{\s*"title"\s*:[\s\S]*?\}/g)];
-  if (
-    !examples.some((m) => {
-      try {
-        const v = JSON.parse(m[0]);
-        return (
-          Object.keys(v).sort().join(",") === "lyrics,note,tags,title" &&
-          Object.values(v).every((x) => typeof x === "string" && x.length > 0)
-        );
-      } catch {
-        return false;
-      }
-    })
-  )
-    throw new Error("A four-string JSON output contract is required");
-  return content;
+    throw new Error("Use all nine required placeholders and no others");
+  // Match exactly four literal members before JSON.parse can collapse duplicate keys.
+  const member = String.raw`"(?:title|lyrics|tags|note)"\s*:\s*"(?:[^"\\]|\\.)+"`;
+  const example = new RegExp(String.raw`\{\s*(?:${member}\s*,\s*){3}${member}\s*\}`, "g");
+  for (const [raw] of content.matchAll(example)) {
+    try {
+      const order = Object.keys(JSON.parse(raw));
+      if (order.length === 4) return order;
+    } catch {
+      // Invalid JSON escapes or control characters do not form an example.
+    }
+  }
+  throw new Error("A four-string JSON output contract is required");
 }
 
 export function decodePromptImport(filename: string, bytes: Uint8Array) {

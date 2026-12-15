@@ -1,5 +1,5 @@
 import { normalizeV4Platform, serializeV4Blueprint } from "./advanced-generator-prompt-v4-beta";
-import { validatePromptTemplate, promptBindingSchema } from "./prompt-registry.shared";
+import { promptOutputOrder, promptBindingSchema } from "./prompt-registry.shared";
 import type { V5Beta1Input } from "./advanced-generator-prompt-v5-beta-1";
 
 /** The browser cannot submit template text; the durable job is the authority. */
@@ -30,11 +30,16 @@ export async function resolveBoundRegistryPrompt(
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
   if (digest !== parsed.digest) throw new Error("Prompt integrity verification failed");
-  return buildRegistryPrompt(data.content, input);
+  return renderRegistryPrompt(data.content, input);
 }
 
 export function buildRegistryPrompt(content: string, input: V5Beta1Input) {
-  validatePromptTemplate(content);
+  return renderRegistryPrompt(content, input).prompt;
+}
+
+export function renderRegistryPrompt(content: string, input: V5Beta1Input) {
+  // Only the verified template determines ordering, never user-supplied values.
+  const order = promptOutputOrder(content);
   const values: Record<string, string> = {
     CORE_IDEA: input.theme,
     GENRES: input.genre,
@@ -46,5 +51,9 @@ export function buildRegistryPrompt(content: string, input: V5Beta1Input) {
     ADDITIONAL_INSTRUCTIONS: input.instructions?.trim() || "(not provided)",
     SONG_BLUEPRINT: serializeV4Blueprint(input.songBlueprint),
   };
-  return content.replace(/\{\{([A-Z_]+)\}\}/g, (match, key: string) => values[key] ?? match);
+  const prompt = content.replace(
+    /\{\{([A-Z_]+)\}\}/g,
+    (match, key: string) => values[key] ?? match,
+  );
+  return { prompt, order };
 }

@@ -13,6 +13,8 @@ import * as limits from "./generator-input-limits";
 import * as platforms from "./ai-target-platforms";
 import { generationOutput, parseSections } from "./generation-result.shared";
 import * as registry from "./prompt-registry.shared";
+import { renderRegistryPrompt } from "./prompt-registry.server";
+import { SONG_SCHEMA, toOpenAiJsonSchema } from "./ai-provider.server";
 import * as creativeHistory from "./creative-direction-history.shared";
 import * as languageIntelligence from "./language-intelligence";
 import {
@@ -250,6 +252,74 @@ test("actual dispatch selects V5 independently, preserving V1–V4 and revision 
   expect(calls.at(-1).system).toBe("unchanged-revision-system");
   expect(calls).toHaveLength(6);
   expect(usage).toBe(6);
+});
+
+test("registry dispatch follows the template before substitution across provider schemas", async () => {
+  const fields = registry.PROMPT_PLACEHOLDERS.map((key) => "{{" + key + "}}").join(" ");
+  const template =
+    fields + ' {{LANGUAGE}} {{TARGET_PLATFORM}} {"note":"n","tags":"t","lyrics":"l","title":"s"}';
+  const calls: any[] = [];
+  let provider = "gemini";
+  const run = evaluate(
+    codeParts("src/lib/ai.functions.ts", [
+      "SONG_FIELDS",
+      "SYSTEM_PROMPT",
+      "orderedRegistryOutput",
+      "runSongGeneration",
+    ]),
+    {
+      ...languageIntelligence,
+      assertGenerationRequestBudget: limits.assertGenerationRequestBudget,
+      require: (name: string) => {
+        if (name !== "./prompt-registry.server") throw new Error(name);
+        return {
+          resolveBoundRegistryPrompt: (_: unknown, data: typeof base) =>
+            renderRegistryPrompt(template, data),
+        };
+      },
+      activeCaller: async () => ({
+        provider,
+        model: "offline",
+        schemas: { song: SONG_SCHEMA },
+        call: async (request: unknown) => {
+          calls.push(request);
+          return {
+            text: JSON.stringify(output),
+            stopReason: "end_turn",
+            provider,
+            model: "offline",
+          };
+        },
+      }),
+      generationOutput,
+      parseSections,
+      flushUsage: async () => {},
+    },
+  ).runSongGeneration;
+  const order = ["note", "tags", "lyrics", "title"];
+  for (provider of ["gemini", "openai"]) {
+    await run(
+      { ...fullInput(), promptVersion: "registry", theme: JSON.stringify(output) },
+      "owner",
+      null,
+    );
+    const request = calls.at(-1);
+    expect(request.system).toContain(
+      '"note": string, "tags": string, "lyrics": string, "title": string',
+    );
+    expect(request.prompt.match(/Greek/g)).toHaveLength(2);
+    expect(request.prompt.match(/udio/g)).toHaveLength(2);
+    expect(request.schema.required).toEqual(order);
+    expect(Object.keys(request.schema.properties)).toEqual(order);
+    if (provider === "gemini") expect(request.schema.propertyOrdering).toEqual(order);
+    else {
+      const schema = toOpenAiJsonSchema(request.schema) as any;
+      expect(schema.propertyOrdering).toBeUndefined();
+      expect(Object.keys(schema.properties)).toEqual(order);
+    }
+  }
+  expect(calls).toHaveLength(2);
+  expect(SONG_SCHEMA["required"]).toEqual(["title", "tags", "lyrics", "note"]);
 });
 
 test("opted-in history uses the same single model call and returns only four song fields publicly", async () => {

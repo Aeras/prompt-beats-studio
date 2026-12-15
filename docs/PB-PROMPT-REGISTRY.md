@@ -1,5 +1,26 @@
 # Secure Generator Prompt Registry
 
+## Import compatibility (V5.2)
+
+Include all nine supported placeholders at least once. Repeating them is allowed.
+Include a literal JSON example with exactly four nonempty string fields in any
+order (`note`, `tags`, `lyrics`, `title`), each exactly once. Duplicate members
+are checked before JSON decoding. The original text is hashed unchanged.
+
+Generate takes the first valid example's order from the verified template before
+global single-pass substitution. It orders the system instruction, schema
+properties and required fields accordingly. Only Gemini receives propertyOrdering.
+Opt-in creative history appends private metadata after the four song fields.
+Providers can still return a different key order. Responses are read by name.
+
+Apply [the import migration](../supabase/migrations/20261215193000_master_prompt_import_contract.sql)
+before publishing the browser and server update. Check existing pinned templates
+for duplicate output keys or malformed placeholders before rollout. Upgrade all workers before
+importing new formats. Old workers revalidate pinned templates and reject repeated
+fields or title-last examples. Before rolling back, switch to a compatible default,
+archive incompatible candidates and drain their jobs. Retain the compatible
+validator for retries. Import alone does not activate a version.
+
 ## Investigation and acceptance
 
 Baseline: `4c8cfd2792b341a3906f84cb2645906fa86b59ed` (merged #474).
