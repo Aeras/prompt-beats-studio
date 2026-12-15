@@ -145,9 +145,31 @@ export const getGenerationUsage = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => usageFor(context.supabase, context.userId));
 
-const SYSTEM_PROMPT = `You are a top-tier music producer and expert in composition and orchestration. You output STRICT JSON ONLY — never markdown fences, never conversational text, never anything outside the JSON object. The response must parse with JSON.parse and contain exactly these keys: {"title": string, "tags": string, "lyrics": string, "note": string}.`;
+const SONG_FIELDS = '"title": string, "tags": string, "lyrics": string, "note": string';
+const SYSTEM_PROMPT = `You are a top-tier music producer and expert in composition and orchestration. You output STRICT JSON ONLY — never markdown fences, never conversational text, never anything outside the JSON object. The response must parse with JSON.parse and contain exactly these keys: {${SONG_FIELDS}}.`;
 
-const CREATIVE_DIRECTION_SYSTEM_PROMPT = `You are a top-tier music producer and expert in composition and orchestration. You output STRICT JSON ONLY — never markdown fences, never conversational text, never anything outside the JSON object. The response must parse with JSON.parse and contain exactly these keys: {"title": string, "tags": string, "lyrics": string, "note": string, "creativeDirection": {"coreIdea": string, "narrator": string, "emotionalApproach": string, "hookIdentity": string, "sonicIdentity": string}}. The creativeDirection object is private internal metadata; never put it into title, tags, lyrics, or note. Describe the direction briefly in your own words, do not quote or reproduce lyrics, and use an empty string for an aspect that is not meaningful. Each string field in creativeDirection must be a single line without carriage returns or newlines, must not exceed 200 characters, and the combined creativeDirection text must remain under 1,000 characters.`;
+const CREATIVE_DIRECTION_SYSTEM_PROMPT = `You are a top-tier music producer and expert in composition and orchestration. You output STRICT JSON ONLY — never markdown fences, never conversational text, never anything outside the JSON object. The response must parse with JSON.parse and contain exactly these keys: {${SONG_FIELDS}, "creativeDirection": {"coreIdea": string, "narrator": string, "emotionalApproach": string, "hookIdentity": string, "sonicIdentity": string}}. The creativeDirection object is private internal metadata; never put it into title, tags, lyrics, or note. Describe the direction briefly in your own words, do not quote or reproduce lyrics, and use an empty string for an aspect that is not meaningful. Each string field in creativeDirection must be a single line without carriage returns or newlines, must not exceed 200 characters, and the combined creativeDirection text must remain under 1,000 characters.`;
+
+function orderedRegistryOutput(
+  order: string[],
+  system: string,
+  schema: Record<string, unknown>,
+  provider: string,
+) {
+  const properties = schema["properties"] as Record<string, unknown>;
+  const required = properties["creativeDirection"] ? [...order, "creativeDirection"] : order;
+  return {
+    system:
+      system.replace(SONG_FIELDS, order.map((key) => `"${key}": string`).join(", ")) +
+      " Emit keys in the exact order shown.",
+    schema: {
+      ...schema,
+      properties: Object.fromEntries(required.map((key) => [key, properties[key]])),
+      required,
+      ...(provider === "gemini" ? { propertyOrdering: required } : {}),
+    },
+  };
+}
 
 function creativeDirectionSongSchema(schema: Record<string, unknown>) {
   const properties = schema["properties"];
@@ -2063,12 +2085,16 @@ export async function runSongGeneration(
       data = { ...data, language: liResolution.promptLanguageBlock };
     }
 
-    const basePrompt = isRevision
-      ? buildRevisionPrompt(data)
-      : data.promptVersion === "registry"
+    const registry =
+      !isRevision && data.promptVersion === "registry"
         ? await (
             await import("./prompt-registry.server")
           ).resolveBoundRegistryPrompt(data.promptBinding, data, userId, executionContext?.jobId)
+        : null;
+    const basePrompt = isRevision
+      ? buildRevisionPrompt(data)
+      : registry
+        ? registry.prompt
         : data.promptVersion === "v4_beta"
           ? buildAdvancedGeneratorPromptV4Beta(data)
           : data.promptVersion === "v5_beta_1"
@@ -2079,7 +2105,7 @@ export async function runSongGeneration(
     const promptBase =
       !isRevision && data.promptVersion === "v3" ? withV3MusicalPlanning(basePrompt) : basePrompt;
     const prompt = data.creativeDirectionHistory
-      ? `${promptBase}\n\n${buildCreativeDirectionHistoryPrompt(executionContext?.creativeDirectionHistory ?? [])}\n\nINTERNAL METADATA OUTPUT RULE: Return the five JSON keys required by the system schema. The creativeDirection object is internal metadata only; the user-facing song result remains title, tags, lyrics and note.`
+      ? `${promptBase}\n\n${buildCreativeDirectionHistoryPrompt(executionContext?.creativeDirectionHistory ?? [])}\n\nINTERNAL METADATA OUTPUT RULE: Return the five JSON keys required by the system schema. The creativeDirection object is internal metadata only; the user-facing song result remains ${registry ? registry.order.join(", ") : "title, tags, lyrics and note"}.`
       : promptBase;
 
     if (data.languageIntelligence?.enabled || data.languageIntelligence?.pairRole) {
@@ -2111,12 +2137,18 @@ export async function runSongGeneration(
       });
       console.info("[language-intelligence] provenance", JSON.stringify(provMeta));
     }
+    const system = isRevision
+      ? REVISION_SYSTEM_PROMPT
+      : data.creativeDirectionHistory
+        ? CREATIVE_DIRECTION_SYSTEM_PROMPT
+        : SYSTEM_PROMPT;
+    const schema = data.creativeDirectionHistory
+      ? creativeDirectionSongSchema(schemas.song)
+      : schemas.song;
     generated = await call({
-      system: isRevision
-        ? REVISION_SYSTEM_PROMPT
-        : data.creativeDirectionHistory
-          ? CREATIVE_DIRECTION_SYSTEM_PROMPT
-          : SYSTEM_PROMPT,
+      ...(registry
+        ? orderedRegistryOutput(registry.order, system, schema, provider)
+        : { system, schema }),
       ...(abortSignal ? { abortSignal } : {}),
       ...(onCancellationResult ? { onCancellationResult } : {}),
       ...(onRemoteOperationCreated ? { onRemoteOperationCreated } : {}),
@@ -2129,9 +2161,6 @@ export async function runSongGeneration(
         (model === "aion-labs/aion-3.0" || model === "qwen/qwen3.8-max-0902")
           ? 16384
           : 8192,
-      schema: data.creativeDirectionHistory
-        ? creativeDirectionSongSchema(schemas.song)
-        : schemas.song,
       // MiMo-V2.6-Flash spent 8191/8192 output tokens on reasoning
       // and returned an empty response. For songwriting, disable thinking
       // explicitly rather than allocating more completion tokens.

@@ -93,6 +93,22 @@ SET LOCAL ROLE service_role;
 SELECT pg_temp.assert(public.generator_prompt_for_job_internal((SELECT id FROM experimental_job),'af510000-0000-4000-8000-000000000001')->>'content' IS NOT NULL,'Service worker without user JWT can resolve authorized experimental job');
 SELECT pg_temp.assert(public.generator_prompt_for_job_internal((SELECT id FROM experimental_job),'af510000-0000-4000-8000-000000000002') IS NULL,'Service worker owner mismatch rejected');
 RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','af510000-0000-4000-8000-000000000001',true);
+SET LOCAL ROLE authenticated;
+DO $test$
+DECLARE
+  template text := '{{CORE_IDEA}} {{GENRES}} {{MOOD}} {{LANGUAGE}} {{TARGET_PLATFORM}} {{SONG_STRUCTURE}} {{PRODUCTION_STYLE}} {{ADDITIONAL_INSTRUCTIONS}} {{SONG_BLUEPRINT}}
+    {{LANGUAGE}} {{TARGET_PLATFORM}} {"note":"plan","tags":"style","lyrics":"song","title":"last"}';
+BEGIN
+  PERFORM public.generator_prompt_import('Repeated fields', template);
+  PERFORM pg_temp.denied(format('SELECT public.generator_prompt_import(''Unknown'',%L)', template || '{{OTHER}}'));
+  PERFORM pg_temp.denied(format('SELECT public.generator_prompt_import(''Missing'',%L)', replace(template,'{{MOOD}}','{{LANGUAGE}}')));
+  PERFORM pg_temp.denied(format('SELECT public.generator_prompt_import(''Bad output'',%L)', replace(template,'"plan"','true')));
+  PERFORM pg_temp.denied(format('SELECT public.generator_prompt_import(''Duplicate'',%L)', replace(template,'"plan"','"plan","note":"again"')));
+  PERFORM pg_temp.denied(format('SELECT public.generator_prompt_import(''Nested'',%L)', template || '{{BAD{{MOOD}}}}'));
+END $test$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',true);
 UPDATE public.user_roles SET role='user' WHERE user_id='af510000-0000-4000-8000-000000000001';
 SET LOCAL ROLE service_role;
 SELECT pg_temp.assert(public.generator_prompt_for_job_internal((SELECT id FROM experimental_job),'af510000-0000-4000-8000-000000000001') IS NULL,'Revoked experimental privilege is rechecked without JWT');

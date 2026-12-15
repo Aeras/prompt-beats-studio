@@ -1,3 +1,11 @@
+## 2026-12-15 — Master prompt V5.2 import — CODE_COMPLETE_RELEASE_PENDING
+
+- [Shared validator](../src/lib/prompt-registry.shared.ts) and [SQL import](../supabase/migrations/20261215193000_master_prompt_import_contract.sql) accept repeated known fields and title-last examples. All nine names remain required.
+- [Registry tests](../src/lib/prompt-registry.test.ts) passed. The original 18,067-byte V5.2 file round-tripped unchanged in isolated PGlite with stubbed auth and minimal tables. The new [SQL test block](../supabase/tests/prompt_registry.sql) passed there. Docker was offline.
+- All 24 output orders passed in TypeScript and PGlite. Duplicate keys fail before decoding. Verified 9 language and 4 platform replacements on V5.2. [Offline dispatch tests](../src/lib/advanced-generator-prompt-v5-beta-1.test.ts) cover Gemini ordering and OpenAI schema conversion using the verified template order before substitution.
+- TypeScript, changed-file ESLint, Prettier and build passed. Full Bun rerun with 30s timeout passed 2,181 tests with one PHP skip.
+- Pending three CI gates including full DB replay, merge and [coordinated release](PB-PROMPT-REGISTRY.md#import-compatibility-v52). No production import or default change.
+
 ## 2026-12-14 — Gemini 4 Hydrogen/Neon/Carbon HTTP 524 Idle Timeout Fix (SSE + Thought Keepalive) — IN_PROGRESS
 
 - **Live incident evidence:** Production job `088281c2-a727-471a-ac85-f2d80ee8815e` (`gemini-4-hydrogen`, `Provider Default` = `high` thinking) failed at `126.1s` with `HTTP 524` (`The AI provider rejected this request (HTTP 524)`); earlier job `f80e1fc1-2d62-4642-9390-2d7d6aabe891` (`gemini-4-neon`, `Provider Default` = `high` thinking) also failed at `125.9s`.
