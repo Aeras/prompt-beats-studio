@@ -32,13 +32,14 @@ export function fullExecutionId(run: string, index: number) {
 }
 export async function footballFullModelCapacity(
   model: string,
+  provider: string,
   signal?: AbortSignal,
 ): Promise<{ context: number | null; output: number | null }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data, error } = await supabaseAdmin
     .from("ai_models" as never)
     .select("context_window,max_output_tokens")
-    .eq("provider", "openrouter")
+    .eq("provider", provider)
     .eq("provider_model_id", model)
     .abortSignal(AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(5000)]))
     .maybeSingle();

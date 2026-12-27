@@ -1,3 +1,9 @@
+## 2026-12-27 — Football Research Gemini selector — CODE_COMPLETE_RELEASE_PENDING
+
+- On main after #534, [setup](../src/lib/football-research.functions.ts) and both dispatch paths still required OpenRouter. [Model options](../src/lib/football-models.server.ts) now use configured Gemini and OpenRouter registry entries eligible for AI tools. [Research](../src/lib/football-ai-research.functions.ts) and [expert review](../src/lib/football-ai-expert.functions.ts) use the authorized provider. Fixture web search retains its separate fixed model.
+- [Selector tests](../src/lib/football-models.server.test.ts), [research](../src/lib/football-online-research.integration.test.ts) and [expert](../src/lib/football-expert-v2.integration.test.ts) passed offline. 546 Football tests passed. Full Bun suite passed 2,183 with one PHP skip. TypeScript, changed-file ESLint, Prettier and build passed.
+- Pending push approval, Regression, Browser Quality, Database Replay, merge and app release. Verify installed labels and IDs with a signed-in super admin and configured Gemini key. Live page required login. No paid calls or database changes. Roll back by restoring the prior app build.
+
 ## 2026-12-15 — Master prompt V5.2 import — CODE_COMPLETE_RELEASE_PENDING
 
 - [Shared validator](../src/lib/prompt-registry.shared.ts) and [SQL import](../supabase/migrations/20261215193000_master_prompt_import_contract.sql) accept repeated known fields and title-last examples. All nine names remain required.

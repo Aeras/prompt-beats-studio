@@ -1,3 +1,4 @@
+import { footballProviderConfigured } from "./football-models.server";
 import { runFullFootballEvidence } from "./football-full-evidence.server";
 import { packFullEvidence } from "./football-full-evidence.shared";
 import { searchInspirationWeb } from "./music-inspiration-research.server";
@@ -158,6 +159,8 @@ for (const [iteration, mode] of (
       .trim()
       .replaceAll("import(", "dynamicImport(");
     const v2 = mode.startsWith("v2-");
+    const provider = v2 ? "gemini" : "openrouter";
+    type Prompt = { prompt: string; system: string };
     const depth = (v2 && mode !== "v2-advanced") || mode === "v1-basic" ? "basic" : "advanced";
     const searchCount = v2 ? 2 : 5,
       resultsPerSearch = v2 ? 10 : 5,
@@ -373,15 +376,19 @@ for (const [iteration, mode] of (
       if (path.includes("football-full-evidence.server"))
         return {
           runFullFootballEvidence,
-          footballFullModelCapacity: async () => ({
-            context: mode === "v2-capacity-unknown" ? null : 1000000,
-            output: 16384,
-          }),
+          footballFullModelCapacity: async (_model: string, selected: string) => {
+            expect(selected).toBe(provider);
+            return {
+              context: mode === "v2-capacity-unknown" ? null : 1000000,
+              output: 16384,
+            };
+          },
         };
       if (path.includes("ai-provider"))
         return {
-          resolveAiModelForUser: async () => ({ model: "offline", provider: "openrouter" }),
-          modelCaller: () => async (input: { prompt: string; system: string }) => {
+          resolveAiModelForUser: async () => ({ model: "offline", provider }),
+          modelCaller: (_: string, selected: string) => async (input: Prompt) => {
+            expect(selected).toBe(provider);
             calls++;
             expect(marked).toBe(true);
             if (mode === "timeout" || mode === "v2-model-timeout")
@@ -403,7 +410,7 @@ for (const [iteration, mode] of (
                   text: JSON.stringify({ evidenceCandidates }),
                   usage,
                   stopReason: "end_turn",
-                  provider: "openrouter",
+                  provider,
                   model: "offline",
                 };
               }
@@ -451,7 +458,7 @@ for (const [iteration, mode] of (
                 }),
                 usage,
                 stopReason: "end_turn",
-                provider: "openrouter",
+                provider,
                 model: "offline",
               };
             }
@@ -507,13 +514,16 @@ for (const [iteration, mode] of (
         return { collectFootballBookmakerOdds: async () => odds };
       if (path.includes("music-inspiration-research.server"))
         return {
-          getMusicInspirationPrices: async () => ({
-            input: 1,
-            output: 2,
-            cached: null,
-            cacheWrite: null,
-            searchCreditUsd: 0.008,
-          }),
+          getMusicInspirationPrices: async (_model: string, selected: string) => {
+            expect(selected).toBe(provider);
+            return {
+              input: 1,
+              output: 2,
+              cached: null,
+              cacheWrite: null,
+              searchCreditUsd: 0.008,
+            };
+          },
           searchInspirationWeb: async (
             query: string,
             signal: AbortSignal,
@@ -620,7 +630,13 @@ for (const [iteration, mode] of (
         _f: string[],
         fn: () => Promise<unknown>,
       ) => (mode === "admission-denied" ? Promise.reject(Error("offline admission denial")) : fn()),
-      process: { env: { OPENROUTER_API_KEY: "offline", TAVILY_API_KEY: "offline" } },
+      footballProviderConfigured,
+      process: {
+        env: {
+          [v2 ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY"]: "offline",
+          TAVILY_API_KEY: "offline",
+        },
+      },
     };
     const handler = new Function(...Object.keys(scope), `return (${handlerText})`)(
       ...Object.values(scope),

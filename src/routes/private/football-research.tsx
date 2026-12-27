@@ -551,7 +551,7 @@ function PrivateFootballResearchPage() {
                   <option value="">Επιλογή μοντέλου</option>
                   {setup.data.models.map((x) => (
                     <option key={x.id} value={x.id}>
-                      {x.label}
+                      {x.label} · {x.provider === "gemini" ? "Google Gemini" : "OpenRouter"}
                     </option>
                   ))}
                 </select>
