@@ -9,6 +9,7 @@ import { getCachedFootballWeek } from "@/lib/football-fixtures-cache.server";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { getInstalledRegistryModels } from "@/lib/ai-model-registry.server";
+import { footballModelOptions } from "./football-models.server";
 
 /**
  * Private research feature: server-revalidated access. Listing installed models
@@ -20,22 +21,9 @@ export const getPrivateFootballResearchSetup = createServerFn({ method: "GET" })
     const { data: authorized, error } = await context.supabase.rpc("current_user_is_super_admin");
     if (error || authorized !== true) throw new Error("Not allowed");
 
-    const models = await getInstalledRegistryModels();
+    const models = footballModelOptions(await getInstalledRegistryModels(), process.env);
     return {
-      provider: "openrouter" as const,
-      models: models
-        .filter(
-          (model) =>
-            model.provider.toLowerCase() === "openrouter" &&
-            (model.status === "enabled" || model.status === "testing") &&
-            model.generatorEnabled &&
-            model.generatorCompatible,
-        )
-        .map((model) => ({
-          id: model.providerModelId,
-          label: model.displayName,
-          status: model.status,
-        })),
+      models,
       evidenceProviders: [
         { id: "espn", configured: true },
         { id: "api-football", configured: Boolean(process.env["API_FOOTBALL_KEY"]?.trim()) },
@@ -57,9 +45,7 @@ export const getPrivateFootballResearchSetup = createServerFn({ method: "GET" })
             ]?.trim(),
           ),
       })),
-      aiAnalysisEnabled: Boolean(
-        process.env["OPENROUTER_API_KEY"]?.trim() && process.env["TAVILY_API_KEY"]?.trim(),
-      ),
+      aiAnalysisEnabled: models.length > 0 && Boolean(process.env["TAVILY_API_KEY"]?.trim()),
     };
   });
 

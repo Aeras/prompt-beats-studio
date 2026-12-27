@@ -1,3 +1,4 @@
+import { footballProviderConfigured } from "./football-models.server";
 import {
   fullEvidenceSchema,
   fullEvidenceFailureDetailSchema,
@@ -78,17 +79,14 @@ export const runPrivateFootballResearch = createServerFn({ method: "POST" })
     if (process.env["PROMPTBEATS_AI_DISPATCH_DISABLED"] === "true") {
       throw new Error("AI analysis is disabled by the operator.");
     }
-    if (!process.env["OPENROUTER_API_KEY"]?.trim()) {
-      throw new Error("OpenRouter is not configured.");
-    }
     if (!data.withTavily || !process.env["TAVILY_API_KEY"]?.trim()) {
       throw new Error("Source-backed analysis requires configured Tavily research.");
     }
 
     const { resolveAiModelForUser, modelCaller } = await import("@/lib/ai-provider.server");
     const resolved = await resolveAiModelForUser(context.userId, "ai_tools", data.modelId);
-    if (resolved.provider !== "openrouter")
-      throw new Error("Select an installed OpenRouter model.");
+    if (!footballProviderConfigured(resolved.provider, process.env))
+      throw new Error("Select a configured Gemini or OpenRouter model.");
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     let fixture: {
@@ -236,7 +234,7 @@ export const runPrivateFootballResearch = createServerFn({ method: "POST" })
           await import("@/lib/music-inspiration-research.server");
         researchAudit.budget = footballResearchBudget(
           data.tavilySearchDepth,
-          await getMusicInspirationPrices(resolved.model, "openrouter"),
+          await getMusicInspirationPrices(resolved.model, resolved.provider),
           data.searchProfileVersion,
         );
         await journalSearch();
@@ -395,7 +393,7 @@ export const runPrivateFootballResearch = createServerFn({ method: "POST" })
           evidenceCutoff,
           providerEvidenceUrls(providerEvidence),
         );
-        const caller = modelCaller(resolved.model, "openrouter", {
+        const caller = modelCaller(resolved.model, resolved.provider, {
           userId: context.userId,
           operation: "football_research",
           executionId: runId,
@@ -484,7 +482,11 @@ export const runPrivateFootballResearch = createServerFn({ method: "POST" })
               },
               system: FOOTBALL_RESEARCH_SYSTEM,
               providerUrls: providerEvidenceUrls(providerEvidence),
-              capacity: await footballFullModelCapacity(resolved.model, runSignal),
+              capacity: await footballFullModelCapacity(
+                resolved.model,
+                resolved.provider,
+                runSignal,
+              ),
               signal: runSignal,
               authorize: async () => {
                 await requireFootballSuperAdmin(context.supabase);
@@ -497,7 +499,7 @@ export const runPrivateFootballResearch = createServerFn({ method: "POST" })
                   throw Error("Model authorization changed");
               },
               caller: (executionId) => {
-                const stageCaller = modelCaller(resolved.model, "openrouter", {
+                const stageCaller = modelCaller(resolved.model, resolved.provider, {
                   userId: context.userId,
                   operation: "football_research",
                   executionId,

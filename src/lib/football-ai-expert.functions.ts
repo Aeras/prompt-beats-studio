@@ -1,3 +1,4 @@
+import { footballProviderConfigured } from "./football-models.server";
 import { validateFootballExpertV2 } from "./football-expert-v2.shared";
 import { usableOdds } from "./football-odds.shared";
 import { FOOTBALL_EXPERT_CANONICAL_CONTRACT } from "./football-ai-research-phases.shared";
@@ -29,10 +30,10 @@ export const runPrivateFootballExpertReview = createServerFn({ method: "POST" })
     );
     if (roleError || isSuperAdmin !== true) throw new Error("Not allowed");
     if (process.env["PROMPTBEATS_AI_DISPATCH_DISABLED"] === "true") throw new Error("AI disabled");
-    if (!process.env["OPENROUTER_API_KEY"]?.trim()) throw new Error("OpenRouter unavailable");
     const { resolveAiModelForUser, modelCaller } = await import("@/lib/ai-provider.server");
     const resolved = await resolveAiModelForUser(context.userId, "ai_tools", data.modelId);
-    if (resolved.provider !== "openrouter") throw new Error("Select an installed OpenRouter model");
+    if (!footballProviderConfigured(resolved.provider, process.env))
+      throw new Error("Select a configured Gemini or OpenRouter model.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: row, error: rowError } = await supabaseAdmin
       .from("private_football_research_runs" as never)
@@ -83,7 +84,7 @@ export const runPrivateFootballExpertReview = createServerFn({ method: "POST" })
           .select("id")
           .maybeSingle();
         if (markError || !marked) throw new Error("Could not journal expert provider dispatch.");
-        const caller = modelCaller(resolved.model, "openrouter", {
+        const caller = modelCaller(resolved.model, resolved.provider, {
           userId: context.userId,
           operation: "football_research",
           executionId: reviewId,

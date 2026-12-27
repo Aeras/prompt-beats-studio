@@ -1,3 +1,4 @@
+import { footballProviderConfigured } from "./football-models.server";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { footballAiAssessmentSchema } from "./football-ai-research.shared";
@@ -124,16 +125,19 @@ for (const bad of [false, true])
     const dynamicImport = async (path: string) =>
       path.includes("ai-provider")
         ? {
-            resolveAiModelForUser: async () => ({ model: "offline", provider: "openrouter" }),
-            modelCaller: () => async (input: { system: string; prompt: string }) => {
-              expect(marked).toBe(true);
-              calls++;
-              expect(input.system).toContain(FOOTBALL_EXPERT_CANONICAL_CONTRACT);
-              expect(JSON.parse(input.prompt).bookmakerOddsSnapshot).toEqual(
-                assessment.bookmakerOddsSnapshot,
-              );
-              return { text: JSON.stringify(decision), usage, stopReason: "end_turn" };
-            },
+            resolveAiModelForUser: async () => ({ model: "gemini-4-neon", provider: "gemini" }),
+            modelCaller:
+              (model: string, provider: string) =>
+              async (input: { system: string; prompt: string }) => {
+                expect([model, provider]).toEqual(["gemini-4-neon", "gemini"]);
+                expect(marked).toBe(true);
+                calls++;
+                expect(input.system).toContain(FOOTBALL_EXPERT_CANONICAL_CONTRACT);
+                expect(JSON.parse(input.prompt).bookmakerOddsSnapshot).toEqual(
+                  assessment.bookmakerOddsSnapshot,
+                );
+                return { text: JSON.stringify(decision), usage, stopReason: "end_turn" };
+              },
           }
         : { supabaseAdmin: admin };
     const scope = {
@@ -150,13 +154,14 @@ for (const bad of [false, true])
         _f: string[],
         fn: () => Promise<unknown>,
       ) => fn(),
-      process: { env: { OPENROUTER_API_KEY: "offline" } },
+      footballProviderConfigured,
+      process: { env: { GEMINI_API_KEY: "offline" } },
     };
     const handler = new Function(...Object.keys(scope), `return (${handlerText})`)(
       ...Object.values(scope),
     );
     const input = {
-      data: { runId: "run", modelId: "offline", approvePaidRequest: true },
+      data: { runId: "run", modelId: "gemini-4-neon", approvePaidRequest: true },
       context: { userId: "owner", supabase: { rpc: async () => ({ data: true, error: null }) } },
     };
     if (bad) {
