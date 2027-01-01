@@ -1,3 +1,10 @@
+## 2027-01-01 — Temporary root redirect to games.promptbeats.app and /test home route — CODE_COMPLETE_RELEASE_PENDING
+
+- Added a temporary, non-cached HTTP `302` (`cache-control: no-store`) redirect from `promptbeats.app/` and `www.promptbeats.app/` to `https://games.promptbeats.app` in [server.ts](../src/server.ts) via [temp-root-redirect.ts](../src/lib/temp-root-redirect.ts). App subpaths, reserved root query keys (`q`, `code`, `token_hash`, `type`, `error`, `error_code`, `error_description`), non-navigate fetches, non-`GET`/`HEAD` requests, and local/preview hosts remain unaffected.
+- Exported `HomePage` from [index.tsx](../src/routes/index.tsx) without altering `/` SEO metadata, added [test.tsx](../src/routes/test.tsx) (`noindex`) to serve the normal home screen at `/test`, and updated [primary-navigation.ts](../src/lib/primary-navigation.ts), [AppShell.tsx](../src/components/promptbeats/AppShell.tsx), and [Sidebar.tsx](../src/components/promptbeats/Sidebar.tsx) so Home navigation targets `/test` on production hosts (keeping `PRIMARY_DOMAIN_PATHS.home` as `/`). Regenerated `src/routeTree.gen.ts`.
+- Local verification: `bun run build`, focused `bun test` (26 pass / 0 fail across [temp-root-redirect.test.ts](../src/lib/temp-root-redirect.test.ts), `pb007-primary-navigation.test.ts`, `pb008-technical-seo.test.ts`, and `pb012-entry.test.ts`), changed-file `eslint`, `tsc --noEmit`, and `prettier --check` passed.
+- Pending PR #536 Regression, Browser Quality, and Database Replay gates on the exact final HEAD, merge, and release. No database changes or paid calls. Rollback by removing the redirect hook and `/test` route.
+
 ## 2026-12-27 — Football Research Gemini selector — CODE_COMPLETE_RELEASE_PENDING
 
 - On main after #534, [setup](../src/lib/football-research.functions.ts) and both dispatch paths still required OpenRouter. [Model options](../src/lib/football-models.server.ts) now use configured Gemini and OpenRouter registry entries eligible for AI tools. [Research](../src/lib/football-ai-research.functions.ts) and [expert review](../src/lib/football-ai-expert.functions.ts) use the authorized provider. Fixture web search retains its separate fixed model.
@@ -149,7 +156,7 @@
   - Regression Gate: **PASS** ([Run 42733975008](https://github.com/Aeras/prompt-beats-studio/actions/runs/42733975008))
   - Database Replay Gate: **PASS** ([Run 42733975469](https://github.com/Aeras/prompt-beats-studio/actions/runs/42733975469))
   - Browser Quality Gate: **PASS** ([Run 42733976279](https://github.com/Aeras/prompt-beats-studio/actions/runs/42733976279))
-  PR #528 was merged into `main` with merge commit `bc2c2489f550eb78da1c604fc2178ae5732e39e4`.
+    PR #528 was merged into `main` with merge commit `bc2c2489f550eb78da1c604fc2178ae5732e39e4`.
 - **Production Migration:** migration `20261109233000_align_generator_creative_direction_completion_function.sql` was applied to the production Supabase database (`qwlksrcsovbncmretjdt`) and verified via `pg_get_functiondef` and `supabase_migrations.schema_migrations`.
 - **Remaining release work:** production application deployment and post-release live smoke verification remain.
 
