@@ -35,6 +35,7 @@ import { Route as SongAtlasRouteImport } from './routes/song-atlas'
 import { Route as SongUniverseRouteImport } from './routes/song-universe'
 import { Route as StoryMapRouteImport } from './routes/story-map'
 import { Route as TermsRouteImport } from './routes/terms'
+import { Route as TestRouteImport } from './routes/test'
 import { Route as TrendingRouteImport } from './routes/trending'
 import { Route as ApiAvatarRouteImport } from './routes/api/avatar'
 import { Route as ApiTrackDownloadRouteImport } from './routes/api/track-download'
@@ -180,6 +181,11 @@ const TermsRoute = TermsRouteImport.update({
   path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TestRoute = TestRouteImport.update({
+  id: '/test',
+  path: '/test',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TrendingRoute = TrendingRouteImport.update({
   id: '/trending',
   path: '/trending',
@@ -278,6 +284,7 @@ export interface FileRoutesByFullPath {
   '/song-universe': typeof SongUniverseRoute
   '/story-map': typeof StoryMapRoute
   '/terms': typeof TermsRoute
+  '/test': typeof TestRoute
   '/trending': typeof TrendingRoute
   '/api/avatar': typeof ApiAvatarRoute
   '/api/track-download': typeof ApiTrackDownloadRoute
@@ -320,6 +327,7 @@ export interface FileRoutesByTo {
   '/song-universe': typeof SongUniverseRoute
   '/story-map': typeof StoryMapRoute
   '/terms': typeof TermsRoute
+  '/test': typeof TestRoute
   '/trending': typeof TrendingRoute
   '/api/avatar': typeof ApiAvatarRoute
   '/api/track-download': typeof ApiTrackDownloadRoute
@@ -363,6 +371,7 @@ export interface FileRoutesById {
   '/song-universe': typeof SongUniverseRoute
   '/story-map': typeof StoryMapRoute
   '/terms': typeof TermsRoute
+  '/test': typeof TestRoute
   '/trending': typeof TrendingRoute
   '/api/avatar': typeof ApiAvatarRoute
   '/api/track-download': typeof ApiTrackDownloadRoute
@@ -407,6 +416,7 @@ export interface FileRouteTypes {
     | '/song-universe'
     | '/story-map'
     | '/terms'
+    | '/test'
     | '/trending'
     | '/api/avatar'
     | '/api/track-download'
@@ -449,6 +459,7 @@ export interface FileRouteTypes {
     | '/song-universe'
     | '/story-map'
     | '/terms'
+    | '/test'
     | '/trending'
     | '/api/avatar'
     | '/api/track-download'
@@ -491,6 +502,7 @@ export interface FileRouteTypes {
     | '/song-universe'
     | '/story-map'
     | '/terms'
+    | '/test'
     | '/trending'
     | '/api/avatar'
     | '/api/track-download'
@@ -534,6 +546,7 @@ export interface RootRouteChildren {
   SongUniverseRoute: typeof SongUniverseRoute
   StoryMapRoute: typeof StoryMapRoute
   TermsRoute: typeof TermsRoute
+  TestRoute: typeof TestRoute
   TrendingRoute: typeof TrendingRoute
   ApiAvatarRoute: typeof ApiAvatarRoute
   ApiTrackDownloadRoute: typeof ApiTrackDownloadRoute
@@ -734,6 +747,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/test': {
+      id: '/test'
+      path: '/test'
+      fullPath: '/test'
+      preLoaderRoute: typeof TestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/trending': {
       id: '/trending'
       path: '/trending'
@@ -862,6 +882,7 @@ const rootRouteChildren: RootRouteChildren = {
   SongUniverseRoute: SongUniverseRoute,
   StoryMapRoute: StoryMapRoute,
   TermsRoute: TermsRoute,
+  TestRoute: TestRoute,
   TrendingRoute: TrendingRoute,
   ApiAvatarRoute: ApiAvatarRoute,
   ApiTrackDownloadRoute: ApiTrackDownloadRoute,
