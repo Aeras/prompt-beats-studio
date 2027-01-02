@@ -34,6 +34,7 @@ import { getUserAvatarUrl } from "@/lib/user-avatar";
 import { SettingsPanel } from "@/components/promptbeats/SettingsPanel";
 import { LanguageSelector } from "@/components/promptbeats/LanguageSelector";
 import type { PrimaryDomain } from "@/lib/primary-navigation";
+import { resolveTempHomePath } from "@/lib/temp-root-redirect";
 
 export const NAV = [
   { id: "home", labelKey: "nav.home", icon: Home },
@@ -178,7 +179,7 @@ export function SidebarNav({
     return (
       <Link
         key={item.id}
-        to={NAV_TO[item.id]}
+        to={item.id === "home" ? resolveTempHomePath() : NAV_TO[item.id]}
         onClick={onNavigate}
         className={cn(
           "group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all",

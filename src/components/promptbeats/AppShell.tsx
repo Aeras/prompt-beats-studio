@@ -18,6 +18,7 @@ import {
   PRIMARY_DOMAIN_PATHS,
   type PrimaryDomain,
 } from "@/lib/primary-navigation";
+import { resolveTempHomePath } from "@/lib/temp-root-redirect";
 
 export const NAV_PATHS: Record<NavId, string> = {
   home: "/",
@@ -66,7 +67,7 @@ function isSwipeInteractiveTarget(target: EventTarget | null) {
 
 export function useActiveNav(): NavId {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  if (pathname === "/") return "home";
+  if (pathname === "/" || pathname === "/test") return "home";
   if (pathname.startsWith("/discover")) return "discover";
   if (pathname.startsWith("/trending")) return "trending";
   if (pathname.startsWith("/song-analyzer")) return "songAnalyzer";
@@ -516,7 +517,9 @@ export function AppShell({ header, children }: { header?: ReactNode; children: R
               return (
                 <Link
                   key={tab.id}
-                  to={PRIMARY_DOMAIN_PATHS[tab.domain]}
+                  to={
+                    tab.domain === "home" ? resolveTempHomePath() : PRIMARY_DOMAIN_PATHS[tab.domain]
+                  }
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
                     "flex min-h-[var(--pb-mobile-nav-content-height)] flex-col items-center justify-center gap-0.5 py-1.5 text-[9px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70",

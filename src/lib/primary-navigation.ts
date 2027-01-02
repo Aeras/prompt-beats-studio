@@ -27,7 +27,7 @@ function matchesRoutePrefix(pathname: string, route: string) {
 }
 
 export function getPrimaryDomain(pathname: string): PrimaryDomain | null {
-  if (pathname === "/") return "home";
+  if (pathname === "/" || pathname === "/test") return "home";
   if (CREATE_ROUTE_PREFIXES.some((route) => matchesRoutePrefix(pathname, route))) {
     return "create";
   }

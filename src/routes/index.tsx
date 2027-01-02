@@ -70,7 +70,7 @@ export const Route = createFileRoute("/")({
   ),
 });
 
-function HomePage() {
+export function HomePage() {
   const { language } = useI18n();
   const { user, loading } = useAuth();
   const el = language === "el";
